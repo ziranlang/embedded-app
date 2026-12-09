@@ -1,5 +1,6 @@
 #include "services.h"
 #include "zx/heap.h"
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 
 #define IMAGE_LIMIT (16u * 1024u * 1024u)
 #define WIRE_LIMIT (1024u * 1024u)
+#define IMAGE_TOKENS 8192u
 
 typedef struct Bundle Bundle;
 
@@ -25,7 +27,7 @@ typedef struct {
   ZxRuntime *parent;
   ZxRuntime child;
   Bundle *bundle;
-  ZxValue owner, broker, view, command;
+  ZxValue owner, broker, images, view, command;
   char prefix[48], scope[48];
   double x, y, width, height;
   unsigned generation;
@@ -256,6 +258,12 @@ static int uint32_index(ZxValue value, uint32_t limit) {
          floor(value.number) == value.number;
 }
 
+static ZxValue image_key(ZxRuntime *r, ZxValue token) {
+  char key[16];
+  snprintf(key, sizeof key, "%u", (unsigned)token.number);
+  return zx_utf8(r, key);
+}
+
 static ZxValue project_resource(Embedded *app, ZxValue value, ZxValue index) {
   ZxProgram *p = &app->child.program;
   if (!uint32_index(index, p->resource_count)) {
@@ -277,6 +285,32 @@ static ZxValue project_resource(Embedded *app, ZxValue value, ZxValue index) {
         zx_resource_append(app->parent, resource->mime, bytes, resource->length);
   }
   return zx_resource(app->parent, *destination);
+}
+
+static ZxValue evaluate_prop(ZxRuntime *r, ZxValue value) {
+  if (value.type != ZX_FUNCTION) {
+    return value;
+  }
+  ZxValue result;
+  return zx_protected_call(r, value, NULL, 0, &result) ? result : zx_void();
+}
+
+static int resolve_image(ZxRuntime *r, ZxValue element) {
+  ZxRoots root = {.parent = r->roots, .values = &element, .count = 1};
+  r->roots = &root;
+  ZxValue props = field(r, element, "props");
+  ZxValue when = field(r, props, "when");
+  if (when.type != ZX_VOID && !zx_truth(evaluate_prop(r, when))) {
+    r->roots = root.parent;
+    return 0;
+  }
+  ZxValue source = evaluate_prop(r, field(r, props, "src"));
+  if (source.type != ZX_VOID) {
+    zx_set(r, props, zx_utf8(r, "when"), zx_boolean(1));
+    zx_set(r, props, zx_utf8(r, "src"), source);
+  }
+  r->roots = root.parent;
+  return source.type != ZX_VOID;
 }
 
 static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned depth) {
@@ -307,8 +341,11 @@ static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned 
     return out;
   }
   if (value.type == ZX_OBJECT) {
-    if (field(child, value, "__ziranImage").type != ZX_VOID) {
-      return zx_void();
+    ZxValue token = field(child, value, "__ziranImage");
+    if (token.type != ZX_VOID) {
+      return equals(property, "src") && uint32_index(token, IMAGE_TOKENS)
+                 ? zx_get(r, app->images, image_key(r, token))
+                 : zx_void();
     }
     ZxValue resource = field(child, value, "__ziranResource");
     if (resource.type != ZX_VOID) {
@@ -321,6 +358,9 @@ static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned 
     for (size_t i = 0; i < value.heap->length; i++) {
       ZxValue key = text_copy(r, value.heap->keys[i]);
       zx_set(r, out, key, project(app, value.heap->items[i], key, depth + 1));
+    }
+    if (equals(field(r, out, "tag"), "img") && !resolve_image(r, out)) {
+      return zx_void();
     }
     return out;
   }
@@ -360,6 +400,23 @@ static ZxValue command(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t c
   return call_child(app, app->command, &request, 1, &result) && message(result)
              ? text_copy(r, result)
              : zx_void();
+}
+
+static ZxValue grant_image(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                           size_t count) {
+  Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
+  if (app->closed || count != 2 || !uint32_index(args[0], IMAGE_TOKENS)) {
+    return zx_boolean(0);
+  }
+  if (args[1].type != ZX_VOID) {
+    ZxValue handle = field(r, args[1], "__ziranImage");
+    if (!uint32_index(handle, INT_MAX) ||
+        !zx_image_provider_for(r, (int)handle.number)) {
+      return zx_boolean(0);
+    }
+  }
+  zx_set(r, app->images, image_key(r, args[0]), args[1]);
+  return zx_boolean(1);
 }
 
 static ZxValue close_app(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -434,7 +491,9 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   }
   app->parent = r;
   app->broker = broker;
-  app->owner = zx_userdata(r, &embedded_class, app, broker);
+  app->images = zx_object(r, NULL, NULL, 0);
+  ZxValue kept[] = {broker, app->images};
+  app->owner = zx_userdata(r, &embedded_class, app, zx_array(r, kept, 2));
   snprintf(app->prefix, sizeof app->prefix, "ziran-embedded-%u-",
            ++host->next_instance);
   snprintf(app->scope, sizeof app->scope, "ziran-sheet-%u", (uint32_t)index.number);
@@ -459,11 +518,13 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     if (arity(&app->child, app->view) == 0 &&
         (app->command.type == ZX_VOID || arity(&app->child, app->command) == 1)) {
       app->bundle = bundle(host, app, (uint32_t)index.number);
-      ZxValue keys[] = {zx_utf8(r, "view"), zx_utf8(r, "command"), zx_utf8(r, "close")};
+      ZxValue keys[] = {zx_utf8(r, "view"), zx_utf8(r, "command"),
+                        zx_utf8(r, "grantImage"), zx_utf8(r, "close")};
       ZxValue values[] = {zx_native_closure(r, view, &app->owner, 1),
                           zx_native_closure(r, command, &app->owner, 1),
+                          zx_native_closure(r, grant_image, &app->owner, 1),
                           zx_native_closure(r, close_app, &app->owner, 1)};
-      result = zx_object(r, keys, values, 3);
+      result = zx_object(r, keys, values, 4);
     }
   }
   r->roots = root.parent;

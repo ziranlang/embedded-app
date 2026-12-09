@@ -22,3 +22,10 @@ calling `bounds` or `focus`. Use classes in tool stylesheets and `:scope` to
 style the mounted root. Styles apply only inside instances of their own image.
 Bundled image resources stay with their originating image and are translated
 for rendering by the host.
+
+The host can grant a dynamic `ImageHandle` to one guest instance with
+`grantImage(token, image)`. Use an integer token from `0` to `8191`. The guest
+uses that token in the `__ziranImage` field of an image source. The host
+resolves it to the granted handle when projecting the view. Ungranted sources
+are omitted. Pass `undefined` as the image to revoke a grant. Closing the
+instance clears its grants.

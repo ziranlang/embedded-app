@@ -1,4 +1,4 @@
-import type { Element, Resource } from "ziran";
+import type { Element, ImageHandle, Resource } from "ziran";
 import { valueService } from "ziran/host";
 
 import type { EmbeddedArea, EmbeddedBroker } from "./contract";
@@ -8,6 +8,7 @@ export type { EmbeddedArea, EmbeddedBroker } from "./contract";
 export interface EmbeddedApp {
   view: (area: EmbeddedArea) => Element | undefined;
   command: (request: string) => string | undefined;
+  grantImage: (token: number, image: ImageHandle | undefined) => boolean;
   close: () => void;
 }
 

@@ -1,7 +1,13 @@
+type ImageHandle = { __ziranImage: number; mime: string };
 import type { EmbeddedArea, EmbeddedBroker } from "./contract.ts";
 
 const imageLimit = 16 * 1024 * 1024;
 const wireLimit = 1024 * 1024;
+const imageTokens = 8192;
+
+function validToken(token: number): boolean {
+  return Number.isInteger(token) && token >= 0 && token < imageTokens;
+}
 
 export function prepare() {
   let next = 0;
@@ -67,6 +73,7 @@ export function prepare() {
       resourceMap = new Map<number, number>();
       assetMaps.set(index, resourceMap);
     }
+    const images = new Map<number, ImageHandle>();
     let closed = false,
       generation = 0;
     let area: EmbeddedArea = { x: 0, y: 0, width: 0, height: 0 };
@@ -122,7 +129,8 @@ export function prepare() {
         return value.map((child) => project(child, depth + 1));
       }
       if ("__ziranImage" in value) {
-        return undefined;
+        const token = value.__ziranImage;
+        return property === "src" && validToken(token) ? images.get(token) : undefined;
       }
       if ("__ziranResource" in value) {
         const source = value.__ziranResource;
@@ -143,12 +151,26 @@ export function prepare() {
       if (value.tag === "window") {
         throw Error("embedded views must render a fragment");
       }
-      return Object.fromEntries(
+      const projected = Object.fromEntries(
         Object.entries(value).map(([key, field]) => [
           key,
           project(field, depth + 1, key)
         ])
       );
+      if (projected.tag === "img") {
+        const props = projected.props;
+        const when = typeof props?.when === "function" ? props.when() : props?.when;
+        if (props?.when !== undefined && !when) {
+          return undefined;
+        }
+        const src = typeof props?.src === "function" ? props.src() : props?.src;
+        if (src === undefined) {
+          return undefined;
+        }
+        props.when = when;
+        props.src = src;
+      }
+      return projected;
     }
 
     return {
@@ -173,8 +195,26 @@ export function prepare() {
           ? reply
           : undefined;
       },
+      grantImage(token: number, image: ImageHandle | undefined) {
+        if (closed || !validToken(token)) {
+          return false;
+        }
+        if (image === undefined) {
+          images.delete(token);
+        } else if (
+          !Number.isInteger(image?.__ziranImage) ||
+          image.__ziranImage <= 0 ||
+          image.__ziranImage > 2147483647
+        ) {
+          return false;
+        } else {
+          images.set(token, image);
+        }
+        return true;
+      },
       close() {
         closed = true;
+        images.clear();
       }
     };
   }
