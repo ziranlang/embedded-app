@@ -3,10 +3,10 @@
     "file": "bundle.tar",
     "sha256": "9a43b2aa54f16325b26122062646fd8f712580ca9c1699c7813b660497ce61e3"
   },
-  "commit": "917aac60f14a1e50300c49c9a56d3a3c7b8d46a0",
+  "commit": "d5b15f480c7bf0205460d30fde3e84e519ecae29",
   "dependencies": {
     "ziran/host": {
-      "commit": "266c1f72836abb13d55dc711c30798beabb28dae",
+      "commit": "e3b4f6b119b68353dfb2b474831194fca9949e1b",
       "source": "sibling:host"
     }
   },
@@ -34,7 +34,7 @@
       },
       "file": "embedded.zx",
       "interface": "embedded.zx.d.ts",
-      "interface_sha256": "054fcff72c967a4d7d7b148e33d92d15ba03a988f3f08dd8054264a5270fc4a9",
+      "interface_sha256": "40886e51fdbff22a5e793925abb9e8cce9464ef555de5bca21d90b17acfc57f9",
       "kind": "library",
       "sha256": "603598e4b17fff4194ffd6029228313d4b8b767bb87162763e60cb511851e279",
       "source": "embedded.ts"
@@ -51,8 +51,8 @@
   },
   "name": "ziran/embedded-app",
   "toolchain": {
-    "commit": "1a059284ec251edfa8d3bcfc162030fd0c67c3d0",
-    "compiler_sha256": "4f0f125970f2e1a364e2ab611c3a9ca18dc7bed4359a3b8c8d39aa0eb25c7edb",
+    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
+    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
