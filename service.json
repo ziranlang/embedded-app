@@ -1,0 +1,6 @@
+{
+  "prepare": "zx_embedded_app_prepare",
+  "native": { "sources": ["embedded.c"] },
+  "android": { "sources": ["embedded.c"] },
+  "web": "web.ts"
+}

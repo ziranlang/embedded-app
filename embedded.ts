@@ -1,0 +1,25 @@
+import type { Element, Resource } from "ziran";
+import { valueService } from "ziran/host";
+
+import type { EmbeddedArea, EmbeddedBroker } from "./contract";
+
+export type { EmbeddedArea, EmbeddedBroker } from "./contract";
+
+export interface EmbeddedApp {
+  view: (area: EmbeddedArea) => Element | undefined;
+  command: (request: string) => string | undefined;
+  close: () => void;
+}
+
+const host = valueService("embedded-app");
+
+export function openEmbedded(
+  image: Resource,
+  broker: EmbeddedBroker
+): EmbeddedApp | undefined {
+  const app = host({ image, broker });
+  if (app === undefined) {
+    return undefined;
+  }
+  return app as EmbeddedApp;
+}

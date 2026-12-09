@@ -1,0 +1,492 @@
+#include "services.h"
+#include "zx/heap.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define IMAGE_LIMIT (16u * 1024u * 1024u)
+#define WIRE_LIMIT (1024u * 1024u)
+
+typedef struct Bundle Bundle;
+
+struct Bundle {
+  Bundle *next;
+  uint32_t image;
+  uint32_t *resources;
+};
+
+typedef struct {
+  Bundle *bundles;
+  unsigned next_instance;
+} Host;
+
+typedef struct {
+  ZxRuntime *parent;
+  ZxRuntime child;
+  Bundle *bundle;
+  ZxValue owner, broker, view, command;
+  char prefix[48], scope[48];
+  double x, y, width, height;
+  unsigned generation;
+  int closed, busy;
+} Embedded;
+
+static ZxValue field(ZxRuntime *r, ZxValue object, const char *name) {
+  return object.type == ZX_OBJECT ? zx_get(r, object, zx_utf8(r, name)) : zx_void();
+}
+
+static int equals(ZxValue value, const char *text) {
+  if (value.type != ZX_STRING || value.heap->length != strlen(text)) {
+    return 0;
+  }
+  for (size_t i = 0; i < value.heap->length; i++) {
+    if (value.heap->text[i] != (unsigned char)text[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static ZxValue text_copy(ZxRuntime *r, ZxValue value) {
+  return zx_string(r, value.heap->text, value.heap->length);
+}
+
+static int message(ZxValue value) {
+  return value.type == ZX_STRING && value.heap->length <= WIRE_LIMIT;
+}
+
+static ZxValue broker_call(ZxRuntime *r, ZxValue name, ZxValue request) {
+  Embedded *app = r->host;
+  if (!message(request)) {
+    return zx_void();
+  }
+  ZxValue args[] = {text_copy(app->parent, name), text_copy(app->parent, request)};
+  ZxValue reply;
+  int ok = zx_protected_call(app->parent, app->broker, args, 2, &reply);
+  zx_raise_runtime(r);
+  return ok && message(reply) ? text_copy(r, reply) : zx_void();
+}
+
+static void quiet(void *host, const char *text, size_t length) {
+  (void)host;
+  (void)text;
+  (void)length;
+}
+
+static double now(void *host) {
+  ZxRuntime *r = ((Embedded *)host)->parent;
+  if (r->now) {
+    return r->now(r->host);
+  }
+  struct timespec ts;
+  timespec_get(&ts, TIME_UTC);
+  return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000;
+}
+
+static int random_bytes(void *host, unsigned char *bytes, size_t length) {
+  ZxRuntime *r = ((Embedded *)host)->parent;
+  return r->random_bytes && r->random_bytes(r->host, bytes, length);
+}
+
+static ZxValue prefixed(ZxRuntime *r, Embedded *app, ZxValue value) {
+  if (value.type != ZX_STRING || !value.heap->length) {
+    return value;
+  }
+  size_t prefix = strlen(app->prefix);
+  size_t length = value.heap->length + prefix;
+  ZxValue out = zx_heap_value(r, ZX_STRING, length);
+  for (size_t i = 0; i < prefix; i++) {
+    out.heap->text[i] = (unsigned char)app->prefix[i];
+  }
+  memcpy(out.heap->text + prefix, value.heap->text,
+         value.heap->length * sizeof *value.heap->text);
+  return out;
+}
+
+static double coordinate(ZxRuntime *r, ZxValue object, const char *key) {
+  ZxValue value = field(r, object, key);
+  return value.type == ZX_NUMBER && isfinite(value.number) ? value.number : 0;
+}
+
+static ZxValue rectangle(ZxRuntime *r, double x, double y, double width,
+                         double height) {
+  ZxValue keys[] = {zx_utf8(r, "width"), zx_utf8(r, "height"), zx_utf8(r, "x"),
+                    zx_utf8(r, "y")};
+  ZxValue values[] = {zx_number(width), zx_number(height), zx_number(x), zx_number(y)};
+  return zx_object(r, keys, values, 4);
+}
+
+static ZxValue viewport(ZxRuntime *r) {
+  Embedded *app = r->host;
+  return rectangle(r, 0, 0, app->width, app->height);
+}
+
+static char *target(ZxRuntime *r, Embedded *app, const char *id) {
+  return zx_to_utf8(r, prefixed(r, app, zx_utf8(r, id)));
+}
+
+static ZxValue bounds(ZxRuntime *r, const char *id) {
+  Embedded *app = r->host;
+  ZxRuntime *parent = app->parent;
+  if (!parent->bounds) {
+    return zx_void();
+  }
+  char *key = target(r, app, id);
+  ZxValue box = parent->bounds(parent, key);
+  free(key);
+  if (box.type != ZX_OBJECT) {
+    return zx_void();
+  }
+  return rectangle(r, coordinate(parent, box, "x") - app->x,
+                   coordinate(parent, box, "y") - app->y,
+                   coordinate(parent, box, "width"), coordinate(parent, box, "height"));
+}
+
+static void focus(ZxRuntime *r, const char *id, int caret, int has_caret) {
+  Embedded *app = r->host;
+  if (!app->parent->focus) {
+    return;
+  }
+  char *key = target(r, app, id);
+  app->parent->focus(app->parent, key, caret, has_caret);
+  free(key);
+}
+
+static void dispose(void *opaque) {
+  Embedded *app = opaque;
+  if (!app->closed) {
+    zx_dispose(&app->child);
+  }
+  free(app);
+}
+
+static const ZxClass embedded_class = {.name = "EmbeddedApp", .finalize = dispose};
+
+static int call_child(Embedded *app, ZxValue function, const ZxValue *args,
+                      size_t count, ZxValue *result) {
+  app->busy = 1;
+  int ok = zx_protected_call(&app->child, function, args, count, result);
+  app->busy = 0;
+  zx_raise_runtime(app->parent);
+  return ok;
+}
+
+static int arity(ZxRuntime *r, ZxValue fn) {
+  return fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_HEAP_CLOSURE
+             ? (int)r->program.functions[fn.heap->function].arity
+             : -1;
+}
+
+static ZxValue root_export(ZxRuntime *r, const char *key) {
+  ZxModule *module = &r->program.modules[r->program.root];
+  for (uint32_t i = 0; i < module->export_count; i++) {
+    ZxExport *entry = &module->exports[i];
+    if (equals(r->program.strings[entry->name], key)) {
+      return module->globals[entry->slot];
+    }
+  }
+  return zx_void();
+}
+
+static ZxValue initialize(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                          size_t count) {
+  (void)self;
+  (void)args;
+  (void)count;
+  zx_initialize(r);
+  return zx_void();
+}
+
+static ZxValue project(Embedded *, ZxValue, ZxValue, unsigned);
+
+static ZxValue copy_event(Embedded *app, ZxValue value, unsigned depth) {
+  ZxRuntime *r = &app->child;
+  if (depth > 32) {
+    return zx_void();
+  }
+  if (value.type == ZX_STRING) {
+    return text_copy(r, value);
+  }
+  if (value.type == ZX_ARRAY) {
+    ZxValue out = zx_array(r, NULL, 0);
+    for (size_t i = 0; i < value.heap->length; i++) {
+      zx_set(r, out, zx_number(i), copy_event(app, value.heap->items[i], depth + 1));
+    }
+    return out;
+  }
+  if (value.type == ZX_OBJECT) {
+    ZxValue out = zx_object(r, NULL, NULL, 0);
+    for (size_t i = 0; i < value.heap->length; i++) {
+      ZxValue key = value.heap->keys[i], item = value.heap->items[i];
+      if (!depth && item.type == ZX_NUMBER) {
+        if (equals(key, "clientX")) {
+          item.number -= app->x;
+        }
+        if (equals(key, "clientY")) {
+          item.number -= app->y;
+        }
+      }
+      zx_set(r, out, text_copy(r, key), copy_event(app, item, depth + 1));
+    }
+    return out;
+  }
+  return value.type <= ZX_BOOLEAN || value.type == ZX_NULL ? value : zx_void();
+}
+
+static ZxValue callback(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
+  (void)r;
+  ZxValue *captures = self.heap->items;
+  Embedded *app = zx_userdata_data(captures[0], &embedded_class);
+  if (app->closed || app->busy || captures[1].number != app->generation) {
+    return zx_void();
+  }
+  ZxValue fn = app->child.retained.heap->items[(size_t)captures[2].number];
+  ZxValue event = count ? copy_event(app, args[0], 0) : zx_void();
+  ZxValue result;
+  size_t forwarded = arity(&app->child, fn) == 0 ? 0 : count != 0;
+  if (!call_child(app, fn, &event, forwarded, &result)) {
+    return zx_void();
+  }
+  return project(app, result, captures[3], 0);
+}
+
+static int uint32_index(ZxValue value, uint32_t limit) {
+  return value.type == ZX_NUMBER && value.number >= 0 && value.number < limit &&
+         floor(value.number) == value.number;
+}
+
+static ZxValue project_resource(Embedded *app, ZxValue value, ZxValue index) {
+  ZxProgram *p = &app->child.program;
+  if (!uint32_index(index, p->resource_count)) {
+    return zx_void();
+  }
+  size_t source = (size_t)index.number;
+  ZxResource *resource = &p->resources[source];
+  if (resource->value.heap != value.heap || strncmp(resource->mime, "image/", 6)) {
+    return zx_void();
+  }
+  uint32_t *destination = &app->bundle->resources[source];
+  if (*destination == UINT32_MAX) {
+    unsigned char *bytes = malloc(resource->length ? resource->length : 1);
+    if (!bytes) {
+      zx_error("out of memory");
+    }
+    memcpy(bytes, resource->bytes, resource->length);
+    *destination =
+        zx_resource_append(app->parent, resource->mime, bytes, resource->length);
+  }
+  return zx_resource(app->parent, *destination);
+}
+
+static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned depth) {
+  if (depth > 128) {
+    zx_error("embedded view is too deep");
+  }
+  ZxRuntime *r = app->parent, *child = &app->child;
+  if (value.type == ZX_FUNCTION) {
+    ZxValue index = zx_number(child->retained.heap->length);
+    zx_set(child, child->retained, index, value);
+    ZxValue captures[] = {app->owner, zx_number(app->generation), index, property};
+    return zx_native_closure(r, callback, captures, 4);
+  }
+  if (value.type == ZX_STRING) {
+    ZxValue out = text_copy(r, value);
+    if (equals(property, "id") || equals(property, "htmlFor") ||
+        equals(property, "popoverAnchor") || equals(property, "name")) {
+      out = prefixed(r, app, out);
+    }
+    return out;
+  }
+  if (value.type == ZX_ARRAY) {
+    ZxValue out = zx_array(r, NULL, 0);
+    for (size_t i = 0; i < value.heap->length; i++) {
+      zx_set(r, out, zx_number(i),
+             project(app, value.heap->items[i], zx_void(), depth + 1));
+    }
+    return out;
+  }
+  if (value.type == ZX_OBJECT) {
+    if (field(child, value, "__ziranImage").type != ZX_VOID) {
+      return zx_void();
+    }
+    ZxValue resource = field(child, value, "__ziranResource");
+    if (resource.type != ZX_VOID) {
+      return project_resource(app, value, resource);
+    }
+    if (equals(field(child, value, "tag"), "window")) {
+      zx_error("embedded views must render a fragment");
+    }
+    ZxValue out = zx_object(r, NULL, NULL, 0);
+    for (size_t i = 0; i < value.heap->length; i++) {
+      ZxValue key = text_copy(r, value.heap->keys[i]);
+      zx_set(r, out, key, project(app, value.heap->items[i], key, depth + 1));
+    }
+    return out;
+  }
+  return value.type <= ZX_BOOLEAN || value.type == ZX_NULL ? value : zx_void();
+}
+
+static ZxValue view(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
+  Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
+  if (app->closed || app->busy || count != 1 || args[0].type != ZX_OBJECT) {
+    return zx_void();
+  }
+  app->x = coordinate(r, args[0], "x");
+  app->y = coordinate(r, args[0], "y");
+  app->width = fmax(0, coordinate(r, args[0], "width"));
+  app->height = fmax(0, coordinate(r, args[0], "height"));
+  app->generation++;
+  app->child.retained = zx_array(&app->child, NULL, 0);
+  ZxValue result;
+  if (!call_child(app, app->view, NULL, 0, &result)) {
+    return zx_void();
+  }
+  ZxValue scope_key = zx_utf8(r, "data-ziran-scope"), scope = zx_utf8(r, app->scope);
+  ZxValue projected = project(app, result, zx_void(), 0);
+  ZxValue keys[] = {zx_utf8(r, "tag"), zx_utf8(r, "props"), zx_utf8(r, "children")};
+  ZxValue values[] = {zx_utf8(r, "div"), zx_object(r, &scope_key, &scope, 1),
+                      zx_array(r, &projected, 1)};
+  return zx_object(r, keys, values, 3);
+}
+
+static ZxValue command(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
+  Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
+  if (app->closed || app->busy || app->command.type == ZX_VOID || count != 1 ||
+      !message(args[0])) {
+    return zx_void();
+  }
+  ZxValue result, request = text_copy(&app->child, args[0]);
+  return call_child(app, app->command, &request, 1, &result) && message(result)
+             ? text_copy(r, result)
+             : zx_void();
+}
+
+static ZxValue close_app(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                         size_t count) {
+  (void)r;
+  (void)args;
+  (void)count;
+  Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
+  if (!app->closed && !app->busy) {
+    zx_dispose(&app->child);
+    app->closed = 1;
+    app->owner.heap->items[0] = zx_void();
+  }
+  return zx_void();
+}
+
+static Bundle *bundle(Host *host, Embedded *app, uint32_t image) {
+  for (Bundle *bundle = host->bundles; bundle; bundle = bundle->next) {
+    if (bundle->image == image) {
+      return bundle;
+    }
+  }
+  Bundle *entry = calloc(1, sizeof *entry);
+  if (!entry) {
+    zx_error("out of memory");
+  }
+  entry->image = image;
+  entry->next = host->bundles;
+  host->bundles = entry;
+  uint32_t count = app->child.program.resource_count;
+  if (count) {
+    entry->resources = malloc((size_t)count * sizeof *entry->resources);
+    if (!entry->resources) {
+      zx_error("out of memory");
+    }
+    for (uint32_t i = 0; i < count; i++) {
+      entry->resources[i] = UINT32_MAX;
+    }
+  }
+  ZxValue style = app->child.styles;
+  if (style.type == ZX_ARRAY) {
+    ZxRuntime *r = app->parent;
+    if (r->styles.type != ZX_ARRAY) {
+      r->styles = zx_array(r, NULL, 0);
+    }
+    for (size_t i = 0; i < style.heap->length; i++) {
+      ZxValue keys[] = {zx_utf8(r, "scope"), zx_utf8(r, "css")};
+      ZxValue values[] = {zx_utf8(r, app->scope), text_copy(r, style.heap->items[i])};
+      zx_set(r, r->styles, zx_number(r->styles.heap->length),
+             zx_object(r, keys, values, 2));
+    }
+  }
+  return entry;
+}
+
+static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
+  Host *host = state;
+  ZxValue image = field(r, request, "image"), broker = field(r, request, "broker");
+  ZxValue index = field(r, image, "__ziranResource");
+  if (broker.type != ZX_FUNCTION || !uint32_index(index, r->program.resource_count)) {
+    return zx_void();
+  }
+  ZxResource *data = &r->program.resources[(uint32_t)index.number];
+  if (data->value.heap != image.heap ||
+      strcmp(data->mime, "application/vnd.ziran.zx") || data->length < 8 ||
+      data->length > IMAGE_LIMIT || memcmp(data->bytes, "ZX02", 4)) {
+    return zx_void();
+  }
+  Embedded *app = calloc(1, sizeof *app);
+  if (!app) {
+    zx_error("out of memory");
+  }
+  app->parent = r;
+  app->broker = broker;
+  app->owner = zx_userdata(r, &embedded_class, app, broker);
+  snprintf(app->prefix, sizeof app->prefix, "ziran-embedded-%u-",
+           ++host->next_instance);
+  snprintf(app->scope, sizeof app->scope, "ziran-sheet-%u", (uint32_t)index.number);
+  app->child = (ZxRuntime){.host = app,
+                           .write = quiet,
+                           .now = now,
+                           .random_bytes = random_bytes,
+                           .call_service = broker_call,
+                           .explicit_services = 1,
+                           .viewport = viewport,
+                           .bounds = bounds,
+                           .focus = focus,
+                           .interpreted = 1};
+  ZxRoots root = {.parent = r->roots, .values = &app->owner, .count = 1};
+  r->roots = &root;
+  zx_load(&app->child, data->bytes, data->length);
+  ZxValue init = zx_native_closure(&app->child, initialize, NULL, 0);
+  ZxValue initialized, result = zx_void();
+  if (call_child(app, init, NULL, 0, &initialized)) {
+    app->view = root_export(&app->child, "hostedView");
+    app->command = root_export(&app->child, "hostedCommand");
+    if (arity(&app->child, app->view) == 0 &&
+        (app->command.type == ZX_VOID || arity(&app->child, app->command) == 1)) {
+      app->bundle = bundle(host, app, (uint32_t)index.number);
+      ZxValue keys[] = {zx_utf8(r, "view"), zx_utf8(r, "command"), zx_utf8(r, "close")};
+      ZxValue values[] = {zx_native_closure(r, view, &app->owner, 1),
+                          zx_native_closure(r, command, &app->owner, 1),
+                          zx_native_closure(r, close_app, &app->owner, 1)};
+      result = zx_object(r, keys, values, 3);
+    }
+  }
+  r->roots = root.parent;
+  return result;
+}
+
+static void dispose_host(void *state) {
+  Host *host = state;
+  Bundle *entry = host->bundles;
+  while (entry) {
+    Bundle *next = entry->next;
+    free(entry->resources);
+    free(entry);
+    entry = next;
+  }
+  free(host);
+}
+
+void zx_embedded_app_prepare(ZxRuntime *r, void *platform) {
+  (void)platform;
+  Host *host = calloc(1, sizeof *host);
+  if (!host) {
+    zx_error("out of memory");
+  }
+  zx_register_value_service(r, "embedded-app", open_app, host, dispose_host);
+}

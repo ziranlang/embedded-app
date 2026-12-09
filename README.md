@@ -1,0 +1,24 @@
+# Embedded ZX apps
+
+Compile each tool to a portable ZX image and import that image into its host as a
+`*.zx.bin` resource. The suffix lets native builds include the renderers
+needed by the embedded images. The guest root module exports
+`hostedView(): Element` and can export
+`hostedCommand(request: string): string | undefined`. The view is a JSX
+fragment with no `window`. Runtime variables and UI callbacks stay with the
+instance that created them. The host passes the content rectangle to `view()`
+and can dispose the instance with `close()`.
+
+`openEmbedded(image, broker)` requires a resource from the host build. The
+broker receives each guest string service name and its request. Returning
+`undefined` declines the call. Guests have no ambient document storage or
+native providers. The host decides which APIs and which tool data a guest can
+reach. Use `modules/app/protocol.ts` when the guest implements the common app
+lifecycle messages.
+
+The mounted view gets an instance-specific prefix for control IDs, radio
+names, labels and popover anchors. Guest code uses its original IDs when
+calling `bounds` or `focus`. Use classes in tool stylesheets and `:scope` to
+style the mounted root. Styles apply only inside instances of their own image.
+Bundled image resources stay with their originating image and are translated
+for rendering by the host.
