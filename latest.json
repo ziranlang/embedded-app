@@ -3,10 +3,10 @@
     "file": "bundle.tar",
     "sha256": "9a43b2aa54f16325b26122062646fd8f712580ca9c1699c7813b660497ce61e3"
   },
-  "commit": "d5b15f480c7bf0205460d30fde3e84e519ecae29",
+  "commit": "754b87c35152e8e495a6a2acf469026413b712a0",
   "dependencies": {
     "ziran/host": {
-      "commit": "e3b4f6b119b68353dfb2b474831194fca9949e1b",
+      "commit": "3e9b517b8be891b3f826fff16d326dacadeadf27",
       "source": "sibling:host"
     }
   },
@@ -21,7 +21,7 @@
             "exports": [
               {
                 "name": "openEmbedded",
-                "type": "(arg0: { \"mime\": string; \"__ziranResource\": number; }, arg1: (arg0: string, arg1: string) => string | void) => { \"close\": () => void; \"grantImage\": (arg0: number, arg1: { \"mime\": string; \"__ziranImage\": number; } | void) => boolean; \"command\": (arg0: string) => string | void; \"view\": (arg0: { \"height\": number; \"width\": number; \"y\": number; \"x\": number; }) => import(\"ziran\").Element | void; } | void"
+                "type": "(arg0: { \"mime\": string; \"__ziranResource\": number; }, arg1: (arg0: string, arg1: string) => string | undefined) => { \"close\": () => void; \"grantImage\": (arg0: number, arg1: { \"mime\": string; \"__ziranImage\": number; } | undefined) => boolean; \"command\": (arg0: string) => string | undefined; \"view\": (arg0: { \"height\": number; \"width\": number; \"y\": number; \"x\": number; }) => import(\"ziran\").Element | undefined; } | undefined"
               }
             ],
             "id": "embedded.ts"
@@ -34,9 +34,9 @@
       },
       "file": "embedded.zx",
       "interface": "embedded.zx.d.ts",
-      "interface_sha256": "40886e51fdbff22a5e793925abb9e8cce9464ef555de5bca21d90b17acfc57f9",
+      "interface_sha256": "d293ade64ce0cf8dbb264bad8c350960642c4c4114dce461d6c0542b86ac9520",
       "kind": "library",
-      "sha256": "603598e4b17fff4194ffd6029228313d4b8b767bb87162763e60cb511851e279",
+      "sha256": "651dc1bc7ca8be3185ecb687ae1329415d4976627bf8713829ac58edadfabd31",
       "source": "embedded.ts"
     }
   },
@@ -51,8 +51,8 @@
   },
   "name": "ziran/embedded-app",
   "toolchain": {
-    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
-    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
+    "commit": "62c1729ab6dea8c62a016c5e832598587e6605b0",
+    "compiler_sha256": "c76d86d2ce6106757d34e4fcce530e9e6c609cd65d0e76f847e9b61453833516",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
