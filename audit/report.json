@@ -11,7 +11,7 @@
     "embedded.ts": "fee962186c24d6a772f7b9d70942eb286309c7838932c475da0ddd673642f968",
     "service.json": "3e2ebcef010d847eb414ab48fa2d1d953384dfc148de07e134b8a525732089d2",
     "web.ts": "5e15169de8441fac2f6c350f488d30495f88755df437f73b111b541a9594bdf2",
-    "zx-package.json": "000e054099eb06997e32e028fbd8bb36aff56f7fd1edb796555e27f01f0d3435"
+    "zx-package.json": "2b6e1104dcd35e4c20c25372cc06d02e59ff50909b51ba9feb5ee7b105144d87"
   },
   "status": "reviewed-with-findings",
   "findings": [
@@ -102,5 +102,16 @@
     }
   ],
   "scope": "The typed entries open a build-time ZX resource, an external byte array or a local file under a host broker. The native file entry opens the path without blocking, requires a regular file of at most 16 MiB from fstat on the open descriptor and reads it fully before the shared checks. The native and browser hosts validate the image, load it with the shared decoder, link allowlisted natives, run the initializer, check the exported view and command, identify external guests with the broker closed, project views with prefixed IDs and scoped styles, translate image resources and grants, and dispose guests on close.",
-  "verification": "Local checks on Linux built a native host with the linked module and opened build-time and external guests. External guests had service calls declined during initialization and granted after identification. Duplicate and malformed identities, guests without an identify reply, short, truncated, non-byte and wrong-magic arrays, and 300 seeded byte changes were rejected or opened without faults. The file entry opened a valid bundle and rejected a duplicate id, a missing path, a directory, a FIFO without blocking, a 17 MiB file, a 7-byte file, a wrong magic, a truncated bundle and an empty path. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer without memory or undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core 34aa6e4, which stopped protected calls that raise from losing their argument copy and native name. A hosted Icons guest whose image props are guest callbacks rendered under AddressSanitizer without the previous heap-use-after-free in project(), and the full Werkzeug suite passed with the linked module. The core decoder was checked against truncated, corrupted and oversized copies of real guest images."
+  "verification": "Local checks on Linux built a native host with the linked module and opened build-time and external guests. External guests had service calls declined during initialization and granted after identification. Duplicate and malformed identities, guests without an identify reply, short, truncated, non-byte and wrong-magic arrays, and 300 seeded byte changes were rejected or opened without faults. The file entry opened a valid bundle and rejected a duplicate id, a missing path, a directory, a FIFO without blocking, a 17 MiB file, a 7-byte file, a wrong magic, a truncated bundle and an empty path. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer without memory or undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core 34aa6e4, which stopped protected calls that raise from losing their argument copy and native name. A hosted Icons guest whose image props are guest callbacks rendered under AddressSanitizer without the previous heap-use-after-free in project(), and the full Werkzeug suite passed with the linked module. The core decoder was checked against truncated, corrupted and oversized copies of real guest images.",
+  "follow_up_reviews": [
+    {
+      "reviewed_at": "2026-12-10",
+      "reviewer": "Codex-assisted internal review",
+      "source_commit": "7179e38408f1f039d9131aa1ddc5c4ca1d259d03",
+      "files": [
+        "zx-package.json"
+      ],
+      "scope": "Compared the manifest with the preceding review. The description is the only changed field. All other reviewed source fingerprints matched."
+    }
+  ]
 }

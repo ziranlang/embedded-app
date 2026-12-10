@@ -112,3 +112,6 @@ No browser run of openEmbeddedBytes was performed for this review.
 [Reviewed native host](https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/embedded.c)
 [Reviewed browser host](https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/web.ts)
 [Reviewed typed entry](https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/embedded.ts)
+
+The manifest follow-up at `7179e38408f1` verified the description edit.
+All other manifest fields and reviewed source fingerprints matched.
