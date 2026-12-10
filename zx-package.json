@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/embedded-app",
-  "description": "Mount separately built Tao ZX tools under an explicit host broker.",
+  "description": "Run separately built tools inside a host app.",
   "entries": {
     "embedded": {
       "source": "embedded.ts",

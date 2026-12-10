@@ -1,6 +1,6 @@
-# Embedded ZX apps
+# Embedded apps
 
-Compile each tool to a portable ZX image and import that image into its host as a
+Compile each tool to a portable image and import that image into its host as a
 `*.zx.bin` resource. The suffix lets native builds include the renderers
 needed by the embedded images. The guest root module exports
 `hostedView(): Element` and can export
