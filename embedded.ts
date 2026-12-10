@@ -12,6 +12,16 @@ export interface EmbeddedApp {
   close: () => void;
 }
 
+export interface EmbeddedIdentity {
+  id: string;
+  name: string;
+  icon: string;
+}
+
+export interface ExternalApp extends EmbeddedApp {
+  identity: EmbeddedIdentity;
+}
+
 const host = valueService("embedded-app");
 
 export function openEmbedded(
@@ -23,4 +33,16 @@ export function openEmbedded(
     return undefined;
   }
   return app as EmbeddedApp;
+}
+
+export function openEmbeddedBytes(
+  bytes: number[],
+  broker: EmbeddedBroker,
+  taken: string[]
+): ExternalApp | undefined {
+  const app = host({ bytes, broker, taken });
+  if (app === undefined) {
+    return undefined;
+  }
+  return app as ExternalApp;
 }

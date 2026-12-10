@@ -16,6 +16,20 @@ native providers. The host decides which APIs and which tool data a guest can
 reach. Use `modules/app/protocol.ts` when the guest implements the common app
 lifecycle messages.
 
+`openEmbeddedBytes(bytes, broker, taken)` opens a portable ZX image that the
+host read at run time, such as a file the user chose. The bytes are an array of
+integers from `0` to `255`, at most 16 MiB long. The image passes the same
+decoder checks and native allowlist as a build-time resource, and a malformed
+image returns `undefined`. The guest's initializers and its identify request
+run with every service call declined. The guest must export `hostedCommand`
+and answer `{"mode":1}` with the `ziran/app/protocol` identity reply. Its `id`
+starts with a lowercase letter, uses lowercase letters, digits and `-`, and is
+at most 63 characters long. Its `name` has 1 to 128 characters, and its `icon`
+has at most 4096. The open fails when `id` is in `taken`, so the host lists its
+reserved IDs and the IDs of guests it has already opened. After that check,
+the broker receives the guest's service calls, as it does for `openEmbedded`.
+The returned app also carries that `identity`.
+
 The mounted view gets an instance-specific prefix for control IDs, radio
 names, labels and popover anchors. Guest code uses its original IDs when
 calling `bounds` or `focus`. Use classes in tool stylesheets and `:scope` to

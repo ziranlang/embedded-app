@@ -1,5 +1,7 @@
 #include "services.h"
 #include "zx/heap.h"
+#include "zx/json.h"
+#include "zx/sha256.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -9,18 +11,24 @@
 #define IMAGE_LIMIT (16u * 1024u * 1024u)
 #define WIRE_LIMIT (1024u * 1024u)
 #define IMAGE_TOKENS 8192u
+#define IDENTITY_LIMIT 63u
+#define NAME_LIMIT 128u
+#define ICON_LIMIT 4096u
+#define TAKEN_LIMIT 256u
+#define APP_PROTOCOL 0x41505031
 
 typedef struct Bundle Bundle;
 
 struct Bundle {
   Bundle *next;
   uint32_t image;
+  char digest[65], scope[48];
   uint32_t *resources;
 };
 
 typedef struct {
   Bundle *bundles;
-  unsigned next_instance;
+  unsigned next_instance, next_external;
 } Host;
 
 typedef struct {
@@ -60,7 +68,7 @@ static int message(ZxValue value) {
 
 static ZxValue broker_call(ZxRuntime *r, ZxValue name, ZxValue request) {
   Embedded *app = r->host;
-  if (!message(request)) {
+  if (app->broker.type != ZX_FUNCTION || !message(request)) {
     return zx_void();
   }
   ZxValue args[] = {text_copy(app->parent, name), text_copy(app->parent, request)};
@@ -429,6 +437,12 @@ static ZxValue grant_image(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return zx_boolean(1);
 }
 
+static void discard(Embedded *app) {
+  zx_dispose(&app->child);
+  app->closed = 1;
+  app->owner.heap->items[0] = zx_void();
+}
+
 static ZxValue close_app(ZxRuntime *r, ZxValue self, const ZxValue *args,
                          size_t count) {
   (void)r;
@@ -436,24 +450,32 @@ static ZxValue close_app(ZxRuntime *r, ZxValue self, const ZxValue *args,
   (void)count;
   Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
   if (!app->closed && !app->busy) {
-    zx_dispose(&app->child);
-    app->closed = 1;
-    app->owner.heap->items[0] = zx_void();
+    discard(app);
   }
   return zx_void();
 }
 
-static Bundle *bundle(Host *host, Embedded *app, uint32_t image) {
+static Bundle *find_bundle(Host *host, uint32_t image, const char *digest) {
   for (Bundle *bundle = host->bundles; bundle; bundle = bundle->next) {
-    if (bundle->image == image) {
+    if (bundle->image == image && !strcmp(bundle->digest, digest)) {
       return bundle;
     }
+  }
+  return NULL;
+}
+
+static Bundle *bundle(Host *host, Embedded *app, uint32_t image, const char *digest) {
+  Bundle *found = find_bundle(host, image, digest);
+  if (found) {
+    return found;
   }
   Bundle *entry = calloc(1, sizeof *entry);
   if (!entry) {
     zx_error("out of memory");
   }
   entry->image = image;
+  snprintf(entry->digest, sizeof entry->digest, "%s", digest);
+  snprintf(entry->scope, sizeof entry->scope, "%s", app->scope);
   entry->next = host->bundles;
   host->bundles = entry;
   uint32_t count = app->child.program.resource_count;
@@ -482,31 +504,153 @@ static Bundle *bundle(Host *host, Embedded *app, uint32_t image) {
   return entry;
 }
 
+static int identifier(ZxValue value) {
+  if (value.type != ZX_STRING || !value.heap->length ||
+      value.heap->length > IDENTITY_LIMIT) {
+    return 0;
+  }
+  for (size_t i = 0; i < value.heap->length; i++) {
+    uint16_t c = value.heap->text[i];
+    if (!((c >= 'a' && c <= 'z') || (i && ((c >= '0' && c <= '9') || c == '-')))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int same_text(ZxValue a, ZxValue b) {
+  return a.type == ZX_STRING && b.type == ZX_STRING &&
+         a.heap->length == b.heap->length &&
+         !memcmp(a.heap->text, b.heap->text, a.heap->length * sizeof *a.heap->text);
+}
+
+static int taken_list(ZxValue taken) {
+  if (taken.type != ZX_ARRAY || taken.heap->length > TAKEN_LIMIT) {
+    return 0;
+  }
+  for (size_t i = 0; i < taken.heap->length; i++) {
+    if (taken.heap->items[i].type != ZX_STRING) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static ZxValue identify(Embedded *app, ZxValue taken) {
+  ZxRuntime *r = app->parent;
+  ZxValue request = zx_utf8(&app->child, "{\"mode\":1}"), reply;
+  if (app->command.type == ZX_VOID ||
+      !call_child(app, app->command, &request, 1, &reply) || !message(reply)) {
+    return zx_void();
+  }
+  ZxValue parsed = zx_json_parse(r, text_copy(r, reply), 1);
+  ZxValue response = field(r, parsed, "value");
+  ZxValue code = field(r, response, "code");
+  ZxValue identity = field(r, response, "identity");
+  if (!zx_truth(field(r, parsed, "ok")) || code.type != ZX_NUMBER ||
+      code.number != APP_PROTOCOL || identity.type != ZX_OBJECT) {
+    return zx_void();
+  }
+  ZxValue id = field(r, identity, "id"), name = field(r, identity, "name");
+  ZxValue icon = field(r, identity, "icon");
+  if (!identifier(id) || name.type != ZX_STRING || !name.heap->length ||
+      name.heap->length > NAME_LIMIT || icon.type != ZX_STRING ||
+      icon.heap->length > ICON_LIMIT) {
+    return zx_void();
+  }
+  for (size_t i = 0; i < taken.heap->length; i++) {
+    if (same_text(id, taken.heap->items[i])) {
+      return zx_void();
+    }
+  }
+  ZxValue keys[] = {zx_utf8(r, "id"), zx_utf8(r, "name"), zx_utf8(r, "icon")};
+  ZxValue values[] = {text_copy(r, id), text_copy(r, name), text_copy(r, icon)};
+  return zx_object(r, keys, values, 3);
+}
+
+static unsigned char *external_bytes(ZxValue value, size_t *length) {
+  if (value.type != ZX_ARRAY || value.heap->length < 8 ||
+      value.heap->length > IMAGE_LIMIT) {
+    return NULL;
+  }
+  unsigned char *bytes = malloc(value.heap->length);
+  if (!bytes) {
+    zx_error("out of memory");
+  }
+  for (size_t i = 0; i < value.heap->length; i++) {
+    ZxValue item = value.heap->items[i];
+    if (item.type != ZX_NUMBER || !(item.number >= 0 && item.number <= 255) ||
+        floor(item.number) != item.number) {
+      free(bytes);
+      return NULL;
+    }
+    bytes[i] = (unsigned char)item.number;
+  }
+  if (memcmp(bytes, "ZX02", 4)) {
+    free(bytes);
+    return NULL;
+  }
+  *length = value.heap->length;
+  return bytes;
+}
+
 static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   Host *host = state;
   ZxValue image = field(r, request, "image"), broker = field(r, request, "broker");
-  ZxValue index = field(r, image, "__ziranResource");
-  if (broker.type != ZX_FUNCTION || !uint32_index(index, r->program.resource_count)) {
+  ZxValue taken = field(r, request, "taken");
+  if (broker.type != ZX_FUNCTION) {
     return zx_void();
   }
-  ZxResource *data = &r->program.resources[(uint32_t)index.number];
-  if (data->value.heap != image.heap ||
-      strcmp(data->mime, "application/vnd.ziran.zx") || data->length < 8 ||
-      data->length > IMAGE_LIMIT || memcmp(data->bytes, "ZX02", 4)) {
-    return zx_void();
+  const unsigned char *bytes;
+  unsigned char *external = NULL;
+  size_t length;
+  uint32_t image_index = UINT32_MAX;
+  char digest[65] = "";
+  if (image.type != ZX_VOID) {
+    ZxValue index = field(r, image, "__ziranResource");
+    if (!uint32_index(index, r->program.resource_count)) {
+      return zx_void();
+    }
+    ZxResource *data = &r->program.resources[(uint32_t)index.number];
+    if (data->value.heap != image.heap ||
+        strcmp(data->mime, "application/vnd.ziran.zx") || data->length < 8 ||
+        data->length > IMAGE_LIMIT || memcmp(data->bytes, "ZX02", 4)) {
+      return zx_void();
+    }
+    image_index = (uint32_t)index.number;
+    bytes = data->bytes;
+    length = data->length;
+  } else {
+    if (!taken_list(taken)) {
+      return zx_void();
+    }
+    external = external_bytes(field(r, request, "bytes"), &length);
+    if (!external) {
+      return zx_void();
+    }
+    bytes = external;
+    zx_sha256_hex((const char *)external, length, digest);
   }
   Embedded *app = calloc(1, sizeof *app);
   if (!app) {
+    free(external);
     zx_error("out of memory");
   }
   app->parent = r;
-  app->broker = broker;
+  app->broker = external ? zx_void() : broker;
   app->images = zx_object(r, NULL, NULL, 0);
   ZxValue kept[] = {broker, app->images};
   app->owner = zx_userdata(r, &embedded_class, app, zx_array(r, kept, 2));
   snprintf(app->prefix, sizeof app->prefix, "ziran-embedded-%u-",
            ++host->next_instance);
-  snprintf(app->scope, sizeof app->scope, "ziran-sheet-%u", (uint32_t)index.number);
+  Bundle *known = external ? find_bundle(host, UINT32_MAX, digest) : NULL;
+  if (known) {
+    snprintf(app->scope, sizeof app->scope, "%s", known->scope);
+  } else if (external) {
+    snprintf(app->scope, sizeof app->scope, "ziran-external-%u", ++host->next_external);
+  } else {
+    snprintf(app->scope, sizeof app->scope, "ziran-sheet-%u", image_index);
+  }
   app->child = (ZxRuntime){.host = app,
                            .write = quiet,
                            .now = now,
@@ -519,25 +663,39 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
                            .interpreted = 1};
   ZxRoots root = {.parent = r->roots, .values = &app->owner, .count = 1};
   r->roots = &root;
-  zx_load(&app->child, data->bytes, data->length);
+  int loaded = zx_protected_load(&app->child, bytes, length, NULL, 0);
+  free(external);
+  ZxValue result = zx_void();
+  if (!loaded) {
+    discard(app);
+    r->roots = root.parent;
+    return result;
+  }
   zx_link_guest_natives(&app->child, r);
   ZxValue init = zx_native_closure(&app->child, initialize, NULL, 0);
-  ZxValue initialized, result = zx_void();
+  ZxValue initialized, identity = zx_void();
   if (call_child(app, init, NULL, 0, &initialized)) {
     app->view = root_export(&app->child, "hostedView");
     app->command = root_export(&app->child, "hostedCommand");
     if (arity(&app->child, app->view) == 0 &&
         (app->command.type == ZX_VOID || arity(&app->child, app->command) == 1)) {
-      app->bundle = bundle(host, app, (uint32_t)index.number);
-      ZxValue keys[] = {zx_utf8(r, "view"), zx_utf8(r, "command"),
-                        zx_utf8(r, "grantImage"), zx_utf8(r, "close")};
-      ZxValue values[] = {zx_native_closure(r, view, &app->owner, 1),
-                          zx_native_closure(r, command, &app->owner, 1),
-                          zx_native_closure(r, grant_image, &app->owner, 1),
-                          zx_native_closure(r, close_app, &app->owner, 1)};
-      result = zx_object(r, keys, values, 4);
+      identity = external ? identify(app, taken) : zx_boolean(1);
     }
   }
+  if (identity.type == ZX_VOID) {
+    discard(app);
+    r->roots = root.parent;
+    return result;
+  }
+  app->broker = broker;
+  app->bundle = bundle(host, app, image_index, digest);
+  ZxValue keys[] = {zx_utf8(r, "view"), zx_utf8(r, "command"), zx_utf8(r, "grantImage"),
+                    zx_utf8(r, "close"), zx_utf8(r, "identity")};
+  ZxValue values[] = {zx_native_closure(r, view, &app->owner, 1),
+                      zx_native_closure(r, command, &app->owner, 1),
+                      zx_native_closure(r, grant_image, &app->owner, 1),
+                      zx_native_closure(r, close_app, &app->owner, 1), identity};
+  result = zx_object(r, keys, values, external ? 5 : 4);
   r->roots = root.parent;
   return result;
 }

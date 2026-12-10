@@ -5,49 +5,145 @@ import type { EmbeddedArea, EmbeddedBroker } from "./contract.ts";
 const imageLimit = 16 * 1024 * 1024;
 const wireLimit = 1024 * 1024;
 const imageTokens = 8192;
+const identityLimit = 63;
+const nameLimit = 128;
+const iconLimit = 4096;
+const takenLimit = 256;
+const appProtocol = 0x41505031;
 
 function validToken(token: number): boolean {
   return Number.isInteger(token) && token >= 0 && token < imageTokens;
 }
 
-export function prepare() {
-  let next = 0;
-  const sheets = new Map<number, HTMLStyleElement>();
-  const assetMaps = new Map<number, Map<number, number>>();
+function externalBytes(source: unknown): Uint8Array | undefined {
+  if (
+    !Array.isArray(source) ||
+    source.length < 8 ||
+    source.length > imageLimit ||
+    !source.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+  ) {
+    return undefined;
+  }
+  const bytes = Uint8Array.from(source);
+  return String.fromCharCode(...bytes.subarray(0, 4)) === "ZX02" ? bytes : undefined;
+}
 
-  function callValue(request, parent) {
-    const index = request?.image?.__ziranResource;
-    const broker: EmbeddedBroker = request?.broker;
-    const data = parent.program.resources?.[index];
-    if (
-      !Number.isInteger(index) ||
-      parent.resources[index] !== request?.image ||
-      !data ||
-      data.mime !== "application/vnd.ziran.zx" ||
-      data.bytes.length > imageLimit ||
-      typeof broker !== "function"
-    ) {
+function identifier(id: unknown): boolean {
+  return (
+    typeof id === "string" && id.length <= identityLimit && /^[a-z][a-z0-9-]*$/.test(id)
+  );
+}
+
+function identify(handle, taken: string[]) {
+  let response;
+  try {
+    const reply = handle('{"mode":1}');
+    if (typeof reply !== "string" || reply.length > wireLimit) {
       return undefined;
     }
-    const child = parent.createChild(data.bytes, {
-      now: parent.now,
-      write: () => {},
-      readData: () => {
-        throw Error("embedded data requires a broker");
-      },
-      writeData: () => {
-        throw Error("embedded data requires a broker");
-      },
-      callService: (name, message) => {
-        if (message.length > wireLimit) {
-          return undefined;
-        }
-        const reply = broker(name, message);
-        return typeof reply === "string" && reply.length <= wireLimit
-          ? reply
-          : undefined;
+    response = JSON.parse(reply);
+  } catch {
+    return undefined;
+  }
+  const identity = response?.identity;
+  if (
+    response?.code !== appProtocol ||
+    !identity ||
+    typeof identity !== "object" ||
+    !identifier(identity.id) ||
+    typeof identity.name !== "string" ||
+    !identity.name.length ||
+    identity.name.length > nameLimit ||
+    typeof identity.icon !== "string" ||
+    identity.icon.length > iconLimit ||
+    taken.includes(identity.id)
+  ) {
+    return undefined;
+  }
+  return { id: identity.id, name: identity.name, icon: identity.icon };
+}
+
+export function prepare() {
+  let next = 0,
+    nextExternal = 0;
+  const sheets = new Map<string, HTMLStyleElement>();
+  const assetMaps = new Map<string, Map<number, number>>();
+  const externals: { bytes: Uint8Array; scope: string }[] = [];
+
+  function externalScope(bytes: Uint8Array): string {
+    const known = externals.find(
+      (entry) =>
+        entry.bytes.length === bytes.length &&
+        entry.bytes.every((byte, at) => byte === bytes[at])
+    );
+    if (known) {
+      return known.scope;
+    }
+    const scope = `ziran-external-${++nextExternal}`;
+    externals.push({ bytes, scope });
+    return scope;
+  }
+
+  function callValue(request, parent) {
+    const broker: EmbeddedBroker = request?.broker;
+    if (typeof broker !== "function") {
+      return undefined;
+    }
+    let bytes: Uint8Array, scope: string;
+    let taken: string[] | undefined;
+    if (request?.image !== undefined) {
+      const index = request.image.__ziranResource;
+      const data = parent.program.resources?.[index];
+      if (
+        !Number.isInteger(index) ||
+        parent.resources[index] !== request.image ||
+        !data ||
+        data.mime !== "application/vnd.ziran.zx" ||
+        data.bytes.length > imageLimit
+      ) {
+        return undefined;
       }
-    });
+      bytes = data.bytes;
+      scope = `ziran-sheet-${index}`;
+    } else {
+      const external = externalBytes(request?.bytes);
+      taken = request?.taken;
+      if (
+        !external ||
+        !Array.isArray(taken) ||
+        taken.length > takenLimit ||
+        !taken.every((id) => typeof id === "string")
+      ) {
+        return undefined;
+      }
+      bytes = external;
+      scope = externalScope(external);
+    }
+    let granted = taken === undefined;
+    let child;
+    try {
+      child = parent.createChild(bytes, {
+        now: parent.now,
+        write: () => {},
+        readData: () => {
+          throw Error("embedded data requires a broker");
+        },
+        writeData: () => {
+          throw Error("embedded data requires a broker");
+        },
+        callService: (name, message) => {
+          if (!granted || message.length > wireLimit) {
+            return undefined;
+          }
+          const reply = broker(name, message);
+          return typeof reply === "string" && reply.length <= wireLimit
+            ? reply
+            : undefined;
+        }
+      });
+    } catch {
+      return undefined;
+    }
     const program = child.program;
     const root = program.modules[program.root];
     const moduleId = program.strings[root.id];
@@ -55,11 +151,10 @@ export function prepare() {
       return undefined;
     }
     const prefix = `ziran-embedded-${++next}-`;
-    const scope = `ziran-sheet-${index}`;
-    let resourceMap = assetMaps.get(index);
+    let resourceMap = assetMaps.get(scope);
     if (!resourceMap) {
       resourceMap = new Map<number, number>();
-      assetMaps.set(index, resourceMap);
+      assetMaps.set(scope, resourceMap);
     }
     const images = new Map<number, ImageHandle | Resource>();
     let closed = false,
@@ -77,12 +172,17 @@ export function prepare() {
       }
       return parent.guestNative(name, child);
     };
-    const element = child.export(moduleId, "hostedView");
-    const handle = root.exports.some(
-      (entry) => program.strings[entry.name] === "hostedCommand"
-    )
-      ? child.export(moduleId, "hostedCommand")
-      : undefined;
+    let element, handle;
+    try {
+      element = child.export(moduleId, "hostedView");
+      handle = root.exports.some(
+        (entry) => program.strings[entry.name] === "hostedCommand"
+      )
+        ? child.export(moduleId, "hostedCommand")
+        : undefined;
+    } catch {
+      return undefined;
+    }
     if (
       typeof element !== "function" ||
       element.arity !== 0 ||
@@ -90,11 +190,16 @@ export function prepare() {
     ) {
       return undefined;
     }
-    if (child.styles.length && !sheets.has(index)) {
+    const identity = taken === undefined ? undefined : identify(handle, taken);
+    if (taken !== undefined && (!handle || !identity)) {
+      return undefined;
+    }
+    granted = true;
+    if (child.styles.length && !sheets.has(scope)) {
       const sheet = document.createElement("style");
       sheet.textContent = `@scope ([data-ziran-scope="${scope}"]) {\n${child.styles.join("\n")}\n}`;
       document.head.append(sheet);
-      sheets.set(index, sheet);
+      sheets.set(scope, sheet);
     }
 
     function project(value, depth = 0, property = "") {
@@ -181,6 +286,7 @@ export function prepare() {
     }
 
     return {
+      ...(identity && { identity }),
       view(bounds: EmbeddedArea) {
         if (closed) {
           return undefined;
