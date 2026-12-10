@@ -1,5 +1,5 @@
 import type { Element, ImageHandle, Resource } from "ziran";
-import { valueService } from "ziran/host";
+import { valueService } from "ziran";
 
 import type { EmbeddedArea, EmbeddedBroker } from "./contract";
 
