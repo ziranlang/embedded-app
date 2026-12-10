@@ -212,6 +212,17 @@ static ZxValue initialize(ZxRuntime *r, ZxValue self, const ZxValue *args,
 
 static ZxValue project(Embedded *, ZxValue, ZxValue, unsigned);
 
+static void keep_result(Embedded *app, ZxValue value) {
+  if (value.type != ZX_OBJECT && value.type != ZX_ARRAY) {
+    return;
+  }
+  ZxRuntime *child = &app->child;
+  if (child->retained.type != ZX_ARRAY) {
+    child->retained = zx_array(child, NULL, 0);
+  }
+  zx_set(child, child->retained, zx_number(child->retained.heap->length), value);
+}
+
 static ZxValue copy_event(Embedded *app, ZxValue value, unsigned depth) {
   ZxRuntime *r = &app->child;
   if (depth > 32) {
@@ -260,6 +271,7 @@ static ZxValue callback(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t 
   if (!call_child(app, fn, &event, forwarded, &result)) {
     return zx_void();
   }
+  keep_result(app, result);
   return project(app, result, captures[3], 0);
 }
 
@@ -344,10 +356,13 @@ static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned 
   }
   if (value.type == ZX_ARRAY) {
     ZxValue out = zx_array(r, NULL, 0);
+    ZxRoots root = {.parent = r->roots, .values = &out, .count = 1};
+    r->roots = &root;
     for (size_t i = 0; i < value.heap->length; i++) {
       zx_set(r, out, zx_number(i),
              project(app, value.heap->items[i], zx_void(), depth + 1));
     }
+    r->roots = root.parent;
     return out;
   }
   if (value.type == ZX_OBJECT) {
@@ -364,15 +379,18 @@ static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned 
     if (equals(field(child, value, "tag"), "window")) {
       zx_error("embedded views must render a fragment");
     }
-    ZxValue out = zx_object(r, NULL, NULL, 0);
+    ZxValue held[] = {zx_object(r, NULL, NULL, 0), zx_void()};
+    ZxRoots root = {.parent = r->roots, .values = held, .count = 2};
+    r->roots = &root;
     for (size_t i = 0; i < value.heap->length; i++) {
-      ZxValue key = text_copy(r, value.heap->keys[i]);
-      zx_set(r, out, key, project(app, value.heap->items[i], key, depth + 1));
+      held[1] = text_copy(r, value.heap->keys[i]);
+      zx_set(r, held[0], held[1],
+             project(app, value.heap->items[i], held[1], depth + 1));
     }
-    if (equals(field(r, out, "tag"), "img") && !resolve_image(r, out)) {
-      return zx_void();
-    }
-    return out;
+    int image = equals(field(r, held[0], "tag"), "img");
+    int shown = !image || resolve_image(r, held[0]);
+    r->roots = root.parent;
+    return shown ? held[0] : zx_void();
   }
   return value.type <= ZX_BOOLEAN || value.type == ZX_NULL ? value : zx_void();
 }
@@ -392,8 +410,9 @@ static ZxValue view(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t coun
   if (!call_child(app, app->view, NULL, 0, &result)) {
     return zx_void();
   }
-  ZxValue scope_key = zx_utf8(r, "data-ziran-scope"), scope = zx_utf8(r, app->scope);
+  keep_result(app, result);
   ZxValue projected = project(app, result, zx_void(), 0);
+  ZxValue scope_key = zx_utf8(r, "data-ziran-scope"), scope = zx_utf8(r, app->scope);
   ZxValue keys[] = {zx_utf8(r, "tag"), zx_utf8(r, "props"), zx_utf8(r, "children")};
   ZxValue values[] = {zx_utf8(r, "div"), zx_object(r, &scope_key, &scope, 1),
                       zx_array(r, &projected, 1)};
