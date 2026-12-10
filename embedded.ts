@@ -8,7 +8,7 @@ export type { EmbeddedArea, EmbeddedBroker } from "./contract";
 export interface EmbeddedApp {
   view: (area: EmbeddedArea) => Element | undefined;
   command: (request: string) => string | undefined;
-  grantImage: (token: number, image: ImageHandle | undefined) => boolean;
+  grantImage: (token: number, image: ImageHandle | Resource | undefined) => boolean;
   close: () => void;
 }
 

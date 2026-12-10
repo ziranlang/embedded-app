@@ -410,14 +410,22 @@ static ZxValue grant_image(ZxRuntime *r, ZxValue self, const ZxValue *args,
   if (app->closed || count != 2 || !uint32_index(args[0], IMAGE_TOKENS)) {
     return zx_boolean(0);
   }
-  if (args[1].type != ZX_VOID) {
-    ZxValue handle = field(r, args[1], "__ziranImage");
-    if (!uint32_index(handle, INT_MAX) ||
-        !zx_image_provider_for(r, (int)handle.number)) {
+  ZxValue image = args[1];
+  if (image.type != ZX_VOID) {
+    ZxValue handle = field(r, image, "__ziranImage");
+    if (handle.type == ZX_VOID) {
+      ZxValue index = field(r, image, "__ziranResource");
+      if (!uint32_index(index, r->program.resource_count) ||
+          strcmp(r->program.resources[(uint32_t)index.number].mime, "image/png")) {
+        return zx_boolean(0);
+      }
+      image = zx_resource(r, (uint32_t)index.number);
+    } else if (!uint32_index(handle, INT_MAX) ||
+               !zx_image_provider_for(r, (int)handle.number)) {
       return zx_boolean(0);
     }
   }
-  zx_set(r, app->images, image_key(r, args[0]), args[1]);
+  zx_set(r, app->images, image_key(r, args[0]), image);
   return zx_boolean(1);
 }
 

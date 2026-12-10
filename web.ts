@@ -1,4 +1,5 @@
 type ImageHandle = { __ziranImage: number; mime: string };
+type Resource = { __ziranResource: number; mime: string };
 import type { EmbeddedArea, EmbeddedBroker } from "./contract.ts";
 
 const imageLimit = 16 * 1024 * 1024;
@@ -60,7 +61,7 @@ export function prepare() {
       resourceMap = new Map<number, number>();
       assetMaps.set(index, resourceMap);
     }
-    const images = new Map<number, ImageHandle>();
+    const images = new Map<number, ImageHandle | Resource>();
     let closed = false,
       generation = 0;
     let area: EmbeddedArea = { x: 0, y: 0, width: 0, height: 0 };
@@ -201,12 +202,26 @@ export function prepare() {
           ? reply
           : undefined;
       },
-      grantImage(token: number, image: ImageHandle | undefined) {
+      grantImage(token: number, image: ImageHandle | Resource | undefined) {
         if (closed || !validToken(token)) {
           return false;
         }
         if (image === undefined) {
           images.delete(token);
+        } else if (image === null || typeof image !== "object") {
+          return false;
+        } else if ("__ziranResource" in image) {
+          const index = image.__ziranResource;
+          const resource: Resource | undefined = parent.resources[index];
+          if (
+            !Number.isInteger(index) ||
+            index < 0 ||
+            parent.program.resources?.[index]?.mime !== "image/png" ||
+            resource?.__ziranResource !== index
+          ) {
+            return false;
+          }
+          images.set(token, resource);
         } else if (
           !Number.isInteger(image?.__ziranImage) ||
           image.__ziranImage <= 0 ||
