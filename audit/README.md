@@ -1,6 +1,6 @@
 # Embedded app source review
 
-Internal source review dated 2026-12-10 at `d0fece6`.
+Internal source review dated 2026-12-10 at `2259a4c`.
 
 The typed entries open a build-time ZX resource or an external byte array under
 a host broker. The native and browser hosts validate the image, load it with the
@@ -15,11 +15,13 @@ during initialization and granted after identification. Duplicate and malformed
 identities, guests without an identify reply, short, truncated, non-byte and
 wrong-magic arrays, and 300 seeded byte changes were rejected or opened without
 faults. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer
-without memory or undefined-behavior errors. LeakSanitizer reported 1518 bytes
-in 61 core allocations, all lost when a protected guest call raised an error:
-the argument copy in zx_lua_call and the native name in zx_native. The core
-decoder was checked against truncated, corrupted and oversized copies of real
-guest images.
+without memory or undefined-behavior errors. LeakSanitizer reported no leaks
+after Ziran core 34aa6e4, which stopped protected calls that raise from losing
+their argument copy and native name. A hosted Icons guest whose image props are
+guest callbacks rendered under AddressSanitizer without the previous
+heap-use-after-free in project(), and the full Werkzeug suite passed with the
+linked module. The core decoder was checked against truncated, corrupted and
+oversized copies of real guest images.
 
 ## Open findings
 
@@ -77,6 +79,19 @@ initializer or interface checks fail.
 Keep every guest load protected and dispose rejected guests before returning to
 the host.
 
+### EMBED-5 Projection could read guest values freed by a nested guest call
+
+High severity. `embedded.c`.
+
+callback() and view() projected a guest result that only C locals held.
+Projecting an image calls its src and when props, which run guest code, and the
+guest's collector could then free the outer result while project() was still
+reading it. The partly built host objects and keys were also unrooted while the
+guest called the host broker. Results are now kept in the guest's retained array
+until the next view, and project() roots its host output and current key.
+
+Root any guest or host value that is held across a call into either runtime.
+
 ## Scope limits
 
 The ZX decoder, interpreter, guest native allowlist and browser runtime
@@ -88,9 +103,6 @@ support for isolation from the host page.
 
 No browser run of openEmbeddedBytes was performed for this review.
 
-Small core allocations are lost each time a protected guest call raises an
-error. That is a core runtime issue outside this module.
-
-[Reviewed native host](https://git.waozi.xyz/ziran/embedded-app/src/commit/d0fece6308b5ae0b4fac63ff31120894f4700c6d/embedded.c)
-[Reviewed browser host](https://git.waozi.xyz/ziran/embedded-app/src/commit/d0fece6308b5ae0b4fac63ff31120894f4700c6d/web.ts)
-[Reviewed typed entry](https://git.waozi.xyz/ziran/embedded-app/src/commit/d0fece6308b5ae0b4fac63ff31120894f4700c6d/embedded.ts)
+[Reviewed native host](https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/embedded.c)
+[Reviewed browser host](https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/web.ts)
+[Reviewed typed entry](https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/embedded.ts)
