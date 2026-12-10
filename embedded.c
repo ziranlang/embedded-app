@@ -82,7 +82,9 @@ static double now(void *host) {
     return r->now(r->host);
   }
   struct timespec ts;
-  timespec_get(&ts, TIME_UTC);
+  if (clock_gettime(CLOCK_REALTIME, &ts)) {
+    zx_error("cannot read the realtime clock");
+  }
   return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000;
 }
 
@@ -510,6 +512,7 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   ZxRoots root = {.parent = r->roots, .values = &app->owner, .count = 1};
   r->roots = &root;
   zx_load(&app->child, data->bytes, data->length);
+  zx_link_guest_natives(&app->child, r);
   ZxValue init = zx_native_closure(&app->child, initialize, NULL, 0);
   ZxValue initialized, result = zx_void();
   if (call_child(app, init, NULL, 0, &initialized)) {

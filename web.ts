@@ -53,19 +53,6 @@ export function prepare() {
     if (!root.exports.some((entry) => program.strings[entry.name] === "hostedView")) {
       return undefined;
     }
-    const element = child.export(moduleId, "hostedView");
-    const handle = root.exports.some(
-      (entry) => program.strings[entry.name] === "hostedCommand"
-    )
-      ? child.export(moduleId, "hostedCommand")
-      : undefined;
-    if (
-      typeof element !== "function" ||
-      element.arity !== 0 ||
-      (handle !== undefined && (typeof handle !== "function" || handle.arity !== 1))
-    ) {
-      return undefined;
-    }
     const prefix = `ziran-embedded-${++next}-`;
     const scope = `ziran-sheet-${index}`;
     let resourceMap = assetMaps.get(index);
@@ -83,6 +70,25 @@ export function prepare() {
       const box = parent.bounds?.(prefix + id);
       return box && { ...box, x: box.x - area.x, y: box.y - area.y };
     };
+    child.native = (name) => {
+      if (!parent.guestNative) {
+        throw Error("embedded native runtime is unavailable");
+      }
+      return parent.guestNative(name, child);
+    };
+    const element = child.export(moduleId, "hostedView");
+    const handle = root.exports.some(
+      (entry) => program.strings[entry.name] === "hostedCommand"
+    )
+      ? child.export(moduleId, "hostedCommand")
+      : undefined;
+    if (
+      typeof element !== "function" ||
+      element.arity !== 0 ||
+      (handle !== undefined && (typeof handle !== "function" || handle.arity !== 1))
+    ) {
+      return undefined;
+    }
     if (child.styles.length && !sheets.has(index)) {
       const sheet = document.createElement("style");
       sheet.textContent = `@scope ([data-ziran-scope="${scope}"]) {\n${child.styles.join("\n")}\n}`;
