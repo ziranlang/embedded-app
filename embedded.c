@@ -2,11 +2,15 @@
 #include "zx/heap.h"
 #include "zx/json.h"
 #include "zx/sha256.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define IMAGE_LIMIT (16u * 1024u * 1024u)
 #define WIRE_LIMIT (1024u * 1024u)
@@ -15,6 +19,7 @@
 #define NAME_LIMIT 128u
 #define ICON_LIMIT 4096u
 #define TAKEN_LIMIT 256u
+#define PATH_LIMIT 4096u
 #define APP_PROTOCOL 0x41505031
 
 typedef struct Bundle Bundle;
@@ -613,6 +618,58 @@ static unsigned char *external_bytes(ZxValue value, size_t *length) {
   return bytes;
 }
 
+static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length) {
+  if (path.type != ZX_STRING || !path.heap->length || path.heap->length > PATH_LIMIT) {
+    return NULL;
+  }
+  for (size_t i = 0; i < path.heap->length; i++) {
+    if (!path.heap->text[i]) {
+      return NULL;
+    }
+  }
+  char *name = zx_to_utf8(r, path);
+  int fd;
+  do {
+    fd = open(name, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
+  } while (fd < 0 && errno == EINTR);
+  free(name);
+  if (fd < 0) {
+    return NULL;
+  }
+  struct stat info;
+  if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 8 ||
+      info.st_size > IMAGE_LIMIT) {
+    close(fd);
+    return NULL;
+  }
+  size_t size = (size_t)info.st_size, used = 0;
+  unsigned char *bytes = malloc(size + 1);
+  if (!bytes) {
+    close(fd);
+    zx_error("out of memory");
+  }
+  for (;;) {
+    ssize_t count = read(fd, bytes + used, size + 1 - used);
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count <= 0) {
+      break;
+    }
+    used += (size_t)count;
+    if (used > size) {
+      break;
+    }
+  }
+  close(fd);
+  if (used != size || memcmp(bytes, "ZX02", 4)) {
+    free(bytes);
+    return NULL;
+  }
+  *length = size;
+  return bytes;
+}
+
 static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   Host *host = state;
   ZxValue image = field(r, request, "image"), broker = field(r, request, "broker");
@@ -643,7 +700,10 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     if (!taken_list(taken)) {
       return zx_void();
     }
-    external = external_bytes(field(r, request, "bytes"), &length);
+    ZxValue path = field(r, request, "path");
+    external = path.type == ZX_VOID
+                   ? external_bytes(field(r, request, "bytes"), &length)
+                   : file_bytes(r, path, &length);
     if (!external) {
       return zx_void();
     }

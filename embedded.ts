@@ -46,3 +46,15 @@ export function openEmbeddedBytes(
   }
   return app as ExternalApp;
 }
+
+export function openEmbeddedFile(
+  path: string,
+  broker: EmbeddedBroker,
+  taken: string[]
+): ExternalApp | undefined {
+  const app = host({ path, broker, taken });
+  if (app === undefined) {
+    return undefined;
+  }
+  return app as ExternalApp;
+}

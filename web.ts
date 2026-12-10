@@ -89,6 +89,9 @@ export function prepare() {
     if (typeof broker !== "function") {
       return undefined;
     }
+    if (request?.path !== undefined) {
+      throw Error("openEmbeddedFile is unavailable in browsers");
+    }
     let bytes: Uint8Array, scope: string;
     let taken: string[] | undefined;
     if (request?.image !== undefined) {

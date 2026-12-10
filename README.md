@@ -30,6 +30,13 @@ reserved IDs and the IDs of guests it has already opened. After that check,
 the broker receives the guest's service calls, as it does for `openEmbedded`.
 The returned app also carries that `identity`.
 
+`openEmbeddedFile(path, broker, taken)` opens the same kind of external image
+from a local file on Linux and Android, such as a bundle passed on the command
+line. The host reads it in C, so its bytes never enter the host heap. The path
+must name a regular file of at most 16 MiB, and the image then passes every
+check that `openEmbeddedBytes` applies. In browsers the call throws an error
+because pages have no local file paths.
+
 The mounted view gets an instance-specific prefix for control IDs, radio
 names, labels and popover anchors. Guest code uses its original IDs when
 calling `bounds` or `focus`. Use classes in tool stylesheets and `:scope` to
