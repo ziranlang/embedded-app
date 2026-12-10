@@ -1,6 +1,6 @@
 # Embedded apps
 
-Compile each tool to a portable image and import that image into its host as a
+Compile each tool to an image and import that image into its host as a
 `*.zx.bin` resource. The suffix lets native builds include the renderers
 needed by the embedded images. The guest root module exports
 `hostedView(): Element` and can export
@@ -16,7 +16,7 @@ native providers. The host decides which APIs and which tool data a guest can
 reach. Use `modules/app/protocol.ts` when the guest implements the common app
 lifecycle messages.
 
-`openEmbeddedBytes(bytes, broker, taken)` opens a portable ZX image that the
+`openEmbeddedBytes(bytes, broker, taken)` opens a compiled image that the
 host read at run time, such as a file the user chose. The bytes are an array of
 integers from `0` to `255`, at most 16 MiB long. The image passes the same
 decoder checks and native allowlist as a build-time resource, and a malformed
