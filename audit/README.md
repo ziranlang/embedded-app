@@ -1,27 +1,33 @@
 # Embedded app source review
 
-Internal source review dated 2026-12-10 at `2259a4c`.
+Internal source review dated 2026-12-10 at `c1d4743`.
 
-The typed entries open a build-time ZX resource or an external byte array under
-a host broker. The native and browser hosts validate the image, load it with the
-shared decoder, link allowlisted natives, run the initializer, check the
-exported view and command, identify external guests with the broker closed,
-project views with prefixed IDs and scoped styles, translate image resources and
-grants, and dispose guests on close.
+The typed entries open a build-time ZX resource, an external byte array or a
+local file under a host broker. The native file entry opens the path without
+blocking, requires a regular file of at most 16 MiB from fstat on the open
+descriptor and reads it fully before the shared checks. The native and browser
+hosts validate the image, load it with the shared decoder, link allowlisted
+natives, run the initializer, check the exported view and command, identify
+external guests with the broker closed, project views with prefixed IDs and
+scoped styles, translate image resources and grants, and dispose guests on
+close.
 
 Local checks on Linux built a native host with the linked module and opened
 build-time and external guests. External guests had service calls declined
 during initialization and granted after identification. Duplicate and malformed
 identities, guests without an identify reply, short, truncated, non-byte and
 wrong-magic arrays, and 300 seeded byte changes were rejected or opened without
-faults. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer
-without memory or undefined-behavior errors. LeakSanitizer reported no leaks
-after Ziran core 34aa6e4, which stopped protected calls that raise from losing
-their argument copy and native name. A hosted Icons guest whose image props are
-guest callbacks rendered under AddressSanitizer without the previous
-heap-use-after-free in project(), and the full Werkzeug suite passed with the
-linked module. The core decoder was checked against truncated, corrupted and
-oversized copies of real guest images.
+faults. The file entry opened a valid bundle and rejected a duplicate id, a
+missing path, a directory, a FIFO without blocking, a 17 MiB file, a 7-byte
+file, a wrong magic, a truncated bundle and an empty path. The same host ran
+under AddressSanitizer and UndefinedBehaviorSanitizer without memory or
+undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core
+34aa6e4, which stopped protected calls that raise from losing their argument
+copy and native name. A hosted Icons guest whose image props are guest callbacks
+rendered under AddressSanitizer without the previous heap-use-after-free in
+project(), and the full Werkzeug suite passed with the linked module. The core
+decoder was checked against truncated, corrupted and oversized copies of real
+guest images.
 
 ## Open findings
 
@@ -103,6 +109,6 @@ support for isolation from the host page.
 
 No browser run of openEmbeddedBytes was performed for this review.
 
-[Reviewed native host](https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/embedded.c)
-[Reviewed browser host](https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/web.ts)
-[Reviewed typed entry](https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/embedded.ts)
+[Reviewed native host](https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/embedded.c)
+[Reviewed browser host](https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/web.ts)
+[Reviewed typed entry](https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/embedded.ts)

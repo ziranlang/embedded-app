@@ -4,13 +4,13 @@
   "audit_kind": "source-review",
   "reviewer": "Claude-assisted internal review",
   "reviewed_at": "2026-12-10",
-  "source_commit": "2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3",
+  "source_commit": "c1d47430ef5a2d71c49098207efc6909cbf9c37a",
   "source_files": {
     "contract.ts": "1ce6bfbc04fd21c61b53df84b63e2de4c925d3cfb5e789e49db00619bf657ac6",
-    "embedded.c": "529283b0a9b1613c32519973cde9361026e869cf31ddf10b4b4dce40ceb60529",
-    "embedded.ts": "e049c8e47019b0dc1714adda965f76d434a23e3a91f09c047bcbf5ec3bcb29a6",
+    "embedded.c": "54b4420b7d367b079dc811d7dcd214393330b939d2b944075a2f559ff2c6b738",
+    "embedded.ts": "fee962186c24d6a772f7b9d70942eb286309c7838932c475da0ddd673642f968",
     "service.json": "3e2ebcef010d847eb414ab48fa2d1d953384dfc148de07e134b8a525732089d2",
-    "web.ts": "56f4271fee885025039e6092f84d14a69d99cf59f522930fe700173f6ed93e35",
+    "web.ts": "5e15169de8441fac2f6c350f488d30495f88755df437f73b111b541a9594bdf2",
     "zx-package.json": "000e054099eb06997e32e028fbd8bb36aff56f7fd1edb796555e27f01f0d3435"
   },
   "status": "reviewed-with-findings",
@@ -87,20 +87,20 @@
   "references": [
     {
       "title": "Reviewed native host",
-      "url": "https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/embedded.c",
+      "url": "https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/embedded.c",
       "accessed_at": "2026-12-10"
     },
     {
       "title": "Reviewed browser host",
-      "url": "https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/web.ts",
+      "url": "https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/web.ts",
       "accessed_at": "2026-12-10"
     },
     {
       "title": "Reviewed typed entry",
-      "url": "https://git.waozi.xyz/ziran/embedded-app/src/commit/2259a4c8a9c28c28a2e1f00826beeafd8c4b6cd3/embedded.ts",
+      "url": "https://git.waozi.xyz/ziran/embedded-app/src/commit/c1d47430ef5a2d71c49098207efc6909cbf9c37a/embedded.ts",
       "accessed_at": "2026-12-10"
     }
   ],
-  "scope": "The typed entries open a build-time ZX resource or an external byte array under a host broker. The native and browser hosts validate the image, load it with the shared decoder, link allowlisted natives, run the initializer, check the exported view and command, identify external guests with the broker closed, project views with prefixed IDs and scoped styles, translate image resources and grants, and dispose guests on close.",
-  "verification": "Local checks on Linux built a native host with the linked module and opened build-time and external guests. External guests had service calls declined during initialization and granted after identification. Duplicate and malformed identities, guests without an identify reply, short, truncated, non-byte and wrong-magic arrays, and 300 seeded byte changes were rejected or opened without faults. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer without memory or undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core 34aa6e4, which stopped protected calls that raise from losing their argument copy and native name. A hosted Icons guest whose image props are guest callbacks rendered under AddressSanitizer without the previous heap-use-after-free in project(), and the full Werkzeug suite passed with the linked module. The core decoder was checked against truncated, corrupted and oversized copies of real guest images."
+  "scope": "The typed entries open a build-time ZX resource, an external byte array or a local file under a host broker. The native file entry opens the path without blocking, requires a regular file of at most 16 MiB from fstat on the open descriptor and reads it fully before the shared checks. The native and browser hosts validate the image, load it with the shared decoder, link allowlisted natives, run the initializer, check the exported view and command, identify external guests with the broker closed, project views with prefixed IDs and scoped styles, translate image resources and grants, and dispose guests on close.",
+  "verification": "Local checks on Linux built a native host with the linked module and opened build-time and external guests. External guests had service calls declined during initialization and granted after identification. Duplicate and malformed identities, guests without an identify reply, short, truncated, non-byte and wrong-magic arrays, and 300 seeded byte changes were rejected or opened without faults. The file entry opened a valid bundle and rejected a duplicate id, a missing path, a directory, a FIFO without blocking, a 17 MiB file, a 7-byte file, a wrong magic, a truncated bundle and an empty path. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer without memory or undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core 34aa6e4, which stopped protected calls that raise from losing their argument copy and native name. A hosted Icons guest whose image props are guest callbacks rendered under AddressSanitizer without the previous heap-use-after-free in project(), and the full Werkzeug suite passed with the linked module. The core decoder was checked against truncated, corrupted and oversized copies of real guest images."
 }
