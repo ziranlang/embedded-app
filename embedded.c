@@ -895,6 +895,7 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   app->child = (ZxRuntime){.host = app,
                            .write = quiet,
                            .now = now,
+                           .locale = r->locale,
                            .random_bytes = random_bytes,
                            .call_service = broker_call,
                            .explicit_services = 1,
