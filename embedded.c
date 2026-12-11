@@ -20,6 +20,8 @@
 #define ICON_LIMIT 4096u
 #define TAKEN_LIMIT 256u
 #define PATH_LIMIT 4096u
+#define GRANT_LIMIT 8u
+#define GRANT_NAME_LIMIT 64u
 #define APP_PROTOCOL 0x41505031
 
 typedef struct Bundle Bundle;
@@ -42,6 +44,7 @@ typedef struct {
   Bundle *bundle;
   ZxValue owner, broker, images, view, command;
   char prefix[48], scope[48];
+  int folder;
   double x, y, width, height;
   unsigned generation;
   int closed, busy;
@@ -174,6 +177,9 @@ static void dispose(void *opaque) {
   Embedded *app = opaque;
   if (!app->closed) {
     zx_dispose(&app->child);
+  }
+  if (app->folder >= 0) {
+    close(app->folder);
   }
   free(app);
 }
@@ -463,6 +469,10 @@ static ZxValue grant_image(ZxRuntime *r, ZxValue self, const ZxValue *args,
 
 static void discard(Embedded *app) {
   zx_dispose(&app->child);
+  if (app->folder >= 0) {
+    close(app->folder);
+    app->folder = -1;
+  }
   app->closed = 1;
   app->owner.heap->items[0] = zx_void();
 }
@@ -560,6 +570,108 @@ static int taken_list(ZxValue taken) {
   return 1;
 }
 
+static void free_names(char **names, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    free(names[i]);
+  }
+  free(names);
+}
+
+/* A grant name for an error message: printable ASCII only. */
+static void shown_name(ZxValue item, char *out, size_t size) {
+  size_t used = 0;
+  if (item.type == ZX_STRING) {
+    for (size_t i = 0; i < item.heap->length && used + 1 < size; i++) {
+      uint16_t c = item.heap->text[i];
+      out[used++] = c >= 0x20 && c < 0x7f ? (char)c : '?';
+    }
+  }
+  out[used] = 0;
+}
+
+/* The bindings an opener admits for this guest: distinct names of grants the
+   host registered, at most GRANT_LIMIT, that together link no name twice
+   and nothing the reviewed list already admits. Anything else stops the
+   open before the image is read. */
+static char **grant_names(ZxRuntime *r, ZxValue grants, size_t *count) {
+  *count = 0;
+  if (grants.type == ZX_VOID) {
+    return NULL;
+  }
+  if (grants.type != ZX_ARRAY || grants.heap->length > GRANT_LIMIT) {
+    zx_error("embedded guest grants must be a list of at most %u names", GRANT_LIMIT);
+  }
+  size_t length = grants.heap->length;
+  char **names = calloc(length ? length : 1, sizeof *names);
+  if (!names) {
+    zx_error("out of memory");
+  }
+  for (size_t i = 0; i < length; i++) {
+    ZxValue item = grants.heap->items[i];
+    int plain = item.type == ZX_STRING && item.heap->length &&
+                item.heap->length <= GRANT_NAME_LIMIT;
+    for (size_t k = 0; plain && k < item.heap->length; k++) {
+      plain = item.heap->text[k] != 0;
+    }
+    if (plain) {
+      names[i] = zx_to_utf8(r, item);
+    }
+    const char *problem =
+        !names[i] || !zx_guest_grant_known(r, names[i]) ? "unknown" : NULL;
+    for (size_t j = 0; !problem && j < i; j++) {
+      if (!strcmp(names[j], names[i])) {
+        problem = "repeated";
+      }
+    }
+    if (problem) {
+      char shown[GRANT_NAME_LIMIT + 1];
+      shown_name(item, shown, sizeof shown);
+      free_names(names, i + 1);
+      zx_error("%s embedded guest grant %s", problem,
+               shown[0] ? shown : "(not a name)");
+    }
+  }
+  if (!zx_guest_grants_compatible(r, names, length)) {
+    free_names(names, length);
+    zx_error("embedded guest grants link a name twice or one the reviewed list admits");
+  }
+  *count = length;
+  return names;
+}
+
+/* The folder the open image file IMAGE lives in, as an open descriptor,
+   checked to hold that same file; -1 when it cannot be found. */
+static int image_folder(int image) {
+  char link[64], real[PATH_LIMIT + 1];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", image);
+  ssize_t length = readlink(link, real, sizeof real - 1);
+  if (length <= 0 || (size_t)length >= sizeof real - 1) {
+    return -1;
+  }
+  real[length] = 0;
+  char *slash = strrchr(real, '/');
+  if (!slash || slash == real || !slash[1]) {
+    return -1;
+  }
+  char base[PATH_LIMIT + 1];
+  snprintf(base, sizeof base, "%s", slash + 1);
+  *slash = 0;
+  int folder;
+  do {
+    folder = open(real, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  } while (folder < 0 && errno == EINTR);
+  struct stat opened, entry;
+  if (folder < 0) {
+    return -1;
+  }
+  if (fstat(image, &opened) || fstatat(folder, base, &entry, AT_SYMLINK_NOFOLLOW) ||
+      opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino) {
+    close(folder);
+    return -1;
+  }
+  return folder;
+}
+
 static ZxValue identify(Embedded *app, ZxValue taken) {
   ZxRuntime *r = app->parent;
   ZxValue request = zx_utf8(&app->child, "{\"mode\":1}"), reply;
@@ -618,7 +730,10 @@ static unsigned char *external_bytes(ZxValue value, size_t *length) {
   return bytes;
 }
 
-static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length) {
+/* Reads a ZX image file. FOLDER, when given, receives the folder of the file
+   that was read (image_folder), or -1. */
+static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
+                                 int *folder) {
   if (path.type != ZX_STRING || !path.heap->length || path.heap->length > PATH_LIMIT) {
     return NULL;
   }
@@ -661,11 +776,15 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length) {
       break;
     }
   }
-  close(fd);
   if (used != size || memcmp(bytes, "ZX02", 4)) {
+    close(fd);
     free(bytes);
     return NULL;
   }
+  if (folder) {
+    *folder = image_folder(fd);
+  }
+  close(fd);
   *length = size;
   return bytes;
 }
@@ -673,9 +792,12 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length) {
 static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   Host *host = state;
   ZxValue image = field(r, request, "image"), broker = field(r, request, "broker");
-  ZxValue taken = field(r, request, "taken");
+  ZxValue taken = field(r, request, "taken"), grants = field(r, request, "grants");
   if (broker.type != ZX_FUNCTION) {
     return zx_void();
+  }
+  if (image.type != ZX_VOID && grants.type != ZX_VOID) {
+    zx_error("embedded guest grants apply only to external images");
   }
   const unsigned char *bytes;
   unsigned char *external = NULL;
@@ -696,15 +818,21 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     image_index = (uint32_t)index.number;
     bytes = data->bytes;
     length = data->length;
-  } else {
+  }
+  size_t grant_count = 0;
+  char **granted = NULL;
+  int folder = -1;
+  if (image.type == ZX_VOID) {
     if (!taken_list(taken)) {
       return zx_void();
     }
+    granted = grant_names(r, grants, &grant_count);
     ZxValue path = field(r, request, "path");
     external = path.type == ZX_VOID
                    ? external_bytes(field(r, request, "bytes"), &length)
-                   : file_bytes(r, path, &length);
+                   : file_bytes(r, path, &length, &folder);
     if (!external) {
+      free_names(granted, grant_count);
       return zx_void();
     }
     bytes = external;
@@ -713,8 +841,13 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   Embedded *app = calloc(1, sizeof *app);
   if (!app) {
     free(external);
+    free_names(granted, grant_count);
+    if (folder >= 0) {
+      close(folder);
+    }
     zx_error("out of memory");
   }
+  app->folder = folder;
   app->parent = r;
   app->broker = external ? zx_void() : broker;
   app->images = zx_object(r, NULL, NULL, 0);
@@ -740,17 +873,29 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
                            .bounds = bounds,
                            .focus = focus,
                            .interpreted = 1};
-  ZxRoots root = {.parent = r->roots, .values = &app->owner, .count = 1};
-  r->roots = &root;
+  ZxRoots roots = {.parent = r->roots, .values = &app->owner, .count = 1};
+  r->roots = &roots;
   int loaded = zx_protected_load(&app->child, bytes, length, NULL, 0);
   free(external);
   ZxValue result = zx_void();
   if (!loaded) {
+    free_names(granted, grant_count);
     discard(app);
-    r->roots = root.parent;
+    r->roots = roots.parent;
     return result;
   }
+  app->child.guest_folder = app->folder >= 0 ? &app->folder : NULL;
   zx_link_guest_natives(&app->child, r);
+  int linked = 1;
+  for (size_t i = 0; linked && i < grant_count; i++) {
+    linked = zx_link_guest_grant(&app->child, r, granted[i]);
+  }
+  free_names(granted, grant_count);
+  if (!linked) {
+    discard(app);
+    r->roots = roots.parent;
+    return result;
+  }
   ZxValue init = zx_native_closure(&app->child, initialize, NULL, 0);
   ZxValue initialized, identity = zx_void();
   if (call_child(app, init, NULL, 0, &initialized)) {
@@ -763,7 +908,7 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   }
   if (identity.type == ZX_VOID) {
     discard(app);
-    r->roots = root.parent;
+    r->roots = roots.parent;
     return result;
   }
   app->broker = broker;
@@ -775,7 +920,7 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
                       zx_native_closure(r, grant_image, &app->owner, 1),
                       zx_native_closure(r, close_app, &app->owner, 1), identity};
   result = zx_object(r, keys, values, external ? 5 : 4);
-  r->roots = root.parent;
+  r->roots = roots.parent;
   return result;
 }
 

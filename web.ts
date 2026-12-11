@@ -92,6 +92,9 @@ export function prepare() {
     if (request?.path !== undefined) {
       throw Error("openEmbeddedFile is unavailable in browsers");
     }
+    if (request?.grants !== undefined) {
+      throw Error("embedded guest grants are unavailable in browsers");
+    }
     let bytes: Uint8Array, scope: string;
     let taken: string[] | undefined;
     if (request?.image !== undefined) {

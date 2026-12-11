@@ -44,6 +44,21 @@ List built-in and already open IDs in taken, and decide grants in the broker
 from the host's own record of which images it built in. Do not grant built-in
 services to an external guest because its id or name resembles a built-in tool.
 
+### EMBED-6 Grants widen the natives a guest can call
+
+Medium severity. `embedded.c`, `embedded.ts`.
+
+Hosts can pass grants when they open an external image. Each grant is a
+binding set the host registered, linked into that guest only on top of the
+reviewed list, possibly as a guest variant such as love's drawing subset.
+Unknown, repeated, NUL-containing or overlapping names, and names the reviewed
+list already admits, stop the open before the image is read. A guest opened
+from a file reads only beneath its image's folder, held as a descriptor and
+checked to hold the image that was read.
+
+Grant only to digest-pinned images the host ships or verifies before opening,
+never to images a user picks or a download names, and review every new grant.
+
 ### EMBED-3 Guests share the host process and its resources
 
 Medium severity. `embedded.c`, `web.ts`.

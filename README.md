@@ -37,6 +37,22 @@ must name a regular file of at most 16 MiB, and the image then passes every
 check that `openEmbeddedBytes` applies. In browsers the call throws an error
 because pages have no local file paths.
 
+Both calls take an optional fourth argument, `grants`: names of binding sets
+the host registered with `zx_register_guest_grant`, at most 8 and each once.
+Each admits its bindings for that guest only, on top of the reviewed list every
+guest gets. A grant may link a name to a guest variant of the host's binding.
+For example, love's `love-draw` gives a Lua guest the drawing subset of `love`.
+An unknown or repeated name stops the open with an error before the image is
+read, as do grants that would link one name twice or a name the reviewed list
+already admits. Grants widen what a guest can call, so a host grants them only
+to digest-pinned images it ships.
+
+A guest opened from a file keeps a descriptor of the folder that file is in,
+checked to hold the file that was read. Bindings that allow it, such as
+`love-draw`'s image, font and sound loaders, read only beneath that folder. An
+image directly in `/` gets no such folder. Browsers have no grants and throw an
+error.
+
 The mounted view gets an instance-specific prefix for control IDs, radio
 names, labels and popover anchors. Guest code uses its original IDs when
 calling `bounds` or `focus`. Use classes in tool stylesheets and `:scope` to

@@ -38,9 +38,10 @@ export function openEmbedded(
 export function openEmbeddedBytes(
   bytes: number[],
   broker: EmbeddedBroker,
-  taken: string[]
+  taken: string[],
+  grants?: string[]
 ): ExternalApp | undefined {
-  const app = host({ bytes, broker, taken });
+  const app = grants === undefined ? host({ bytes, broker, taken }) : host({ bytes, broker, taken, grants });
   if (app === undefined) {
     return undefined;
   }
@@ -50,9 +51,10 @@ export function openEmbeddedBytes(
 export function openEmbeddedFile(
   path: string,
   broker: EmbeddedBroker,
-  taken: string[]
+  taken: string[],
+  grants?: string[]
 ): ExternalApp | undefined {
-  const app = host({ path, broker, taken });
+  const app = grants === undefined ? host({ path, broker, taken }) : host({ path, broker, taken, grants });
   if (app === undefined) {
     return undefined;
   }

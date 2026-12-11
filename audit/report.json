@@ -7,10 +7,10 @@
   "source_commit": "c1d47430ef5a2d71c49098207efc6909cbf9c37a",
   "source_files": {
     "contract.ts": "1ce6bfbc04fd21c61b53df84b63e2de4c925d3cfb5e789e49db00619bf657ac6",
-    "embedded.c": "54b4420b7d367b079dc811d7dcd214393330b939d2b944075a2f559ff2c6b738",
-    "embedded.ts": "fee962186c24d6a772f7b9d70942eb286309c7838932c475da0ddd673642f968",
+    "embedded.c": "65afe7990364561b77283a9b13dd6870a7abdb6cb2ae0b3d25cf7266295db989",
+    "embedded.ts": "31bf409829c12db385cad5728e5aa2d2aac7c99164298cfcf151020c3e1c7dee",
     "service.json": "3e2ebcef010d847eb414ab48fa2d1d953384dfc148de07e134b8a525732089d2",
-    "web.ts": "5e15169de8441fac2f6c350f488d30495f88755df437f73b111b541a9594bdf2",
+    "web.ts": "da45eaf0a221c5ec708062744b0ae00a2585ca20a947332c1107b0d81be70530",
     "zx-package.json": "881a06182150c9b680a3d0b309230b0efdad56acf4703c70a3d27112c079a8f6"
   },
   "status": "reviewed-with-findings",
@@ -72,6 +72,18 @@
       ],
       "evidence": "zx_link_guest_natives gives a guest only allowlisted natives that are already registered in the host program. A native build links the natives used by its own code and its build-time images, so a run-time image whose allowlisted natives are absent from the host fails when it first calls them.",
       "recommendation": "Hosts that accept external images should link the allowlisted natives they support, and document that set for guest authors."
+    },
+    {
+      "id": "EMBED-6",
+      "severity": "medium",
+      "status": "open",
+      "title": "Grants widen the natives a guest can call",
+      "files": [
+        "embedded.c",
+        "embedded.ts"
+      ],
+      "evidence": "openEmbeddedBytes and openEmbeddedFile take optional grants: names of binding sets the host registered with zx_register_guest_grant. Each links its bindings into that guest only, on top of the reviewed default list, and may map a name to a guest variant of the host's binding, such as love's love-draw drawing subset. Unknown, repeated or NUL-containing names, and grants that would link a name twice or a name the reviewed list admits, stop the open before the image is read. A guest opened from a file keeps a descriptor of its image's folder, checked to hold the file that was read, and file-reading grants read only beneath it.",
+      "recommendation": "Grant only to digest-pinned images the host ships or verifies before opening, never to images a user picks or a download names. Keep each grant's bindings to what its guests need, and review every new grant here."
     }
   ],
   "limitations": [
@@ -102,7 +114,7 @@
     }
   ],
   "scope": "The typed entries open a build-time ZX resource, an external byte array or a local file under a host broker. The native file entry opens the path without blocking, requires a regular file of at most 16 MiB from fstat on the open descriptor and reads it fully before the shared checks. The native and browser hosts validate the image, load it with the shared decoder, link allowlisted natives, run the initializer, check the exported view and command, identify external guests with the broker closed, project views with prefixed IDs and scoped styles, translate image resources and grants, and dispose guests on close.",
-  "verification": "Local checks on Linux built a native host with the linked module and opened build-time and external guests. External guests had service calls declined during initialization and granted after identification. Duplicate and malformed identities, guests without an identify reply, short, truncated, non-byte and wrong-magic arrays, and 300 seeded byte changes were rejected or opened without faults. The file entry opened a valid bundle and rejected a duplicate id, a missing path, a directory, a FIFO without blocking, a 17 MiB file, a 7-byte file, a wrong magic, a truncated bundle and an empty path. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer without memory or undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core 34aa6e4, which stopped protected calls that raise from losing their argument copy and native name. A hosted Icons guest whose image props are guest callbacks rendered under AddressSanitizer without the previous heap-use-after-free in project(), and the full Werkzeug suite passed with the linked module. The core decoder was checked against truncated, corrupted and oversized copies of real guest images.",
+  "verification": "Local checks on Linux built a native host with the linked module and opened build-time and external guests. External guests had service calls declined during initialization and granted after identification. Duplicate and malformed identities, guests without an identify reply, short, truncated, non-byte and wrong-magic arrays, and 300 seeded byte changes were rejected or opened without faults. The file entry opened a valid bundle and rejected a duplicate id, a missing path, a directory, a FIFO without blocking, a 17 MiB file, a 7-byte file, a wrong magic, a truncated bundle and an empty path. The same host ran under AddressSanitizer and UndefinedBehaviorSanitizer without memory or undefined-behavior errors. LeakSanitizer reported no leaks after Ziran core 34aa6e4, which stopped protected calls that raise from losing their argument copy and native name. A hosted Icons guest whose image props are guest callbacks rendered under AddressSanitizer without the previous heap-use-after-free in project(), and the full Werkzeug suite passed with the linked module. The core decoder was checked against truncated, corrupted and oversized copies of real guest images. For grants: a Lua love host opened a TypeScript and Lua guest with the lua and love-draw grants on a private X display. The guest saw only love's drawing, timer and sound subset and an os table without exit, remove, rename, tmpname, getenv or execute, reported the host's view area, loaded a file beneath its folder and was refused a parent path, an absolute path, a link out of the folder, a directory, a 65 MiB file, a FIFO, a missing file and font and sound paths outside. 130 excluded love, Lua loader and app natives failed. Opens without the grants, with an unknown, repeated or NUL-containing name, and a core test of overlapping and default-list grants all failed cleanly. The host and the core test ran under AddressSanitizer and UndefinedBehaviorSanitizer without errors; the only leak reported was love's process-lifetime native names.",
   "follow_up_reviews": [
     {
       "reviewed_at": "2026-12-10",
@@ -139,6 +151,17 @@
         "zx-package.json"
       ],
       "scope": "Compared the exact dependency pins with their reviewed manifest and verified each new pin descends from the old pin in its canonical repository. The changed declarations are ziran/host. Other manifest fields and reviewed file fingerprints matched. This follow-up reviewed the manifest changes."
+    },
+    {
+      "reviewed_at": "2026-12-10",
+      "reviewer": "Claude-assisted internal review, with review by claude-ziran-kryon-terminal-port",
+      "source_commit": "fed872f29978b4426615e57dfdb930f1f7419ac2",
+      "files": [
+        "embedded.c",
+        "embedded.ts",
+        "web.ts"
+      ],
+      "scope": "Optional opener grants for external guests. Grant names are checked before the image is read: unknown, repeated, NUL-containing, overlapping or default-list names stop the open. Core zx_guest_grants_compatible checks the set before any allocation and zx_link_guest_grant returns 0 instead of raising, so a failed link discards the guest and restores the host's roots. The guest folder comes from the descriptor of the image that was read, through /proc/self/fd and an fstatat inode match, and is held open until the guest is discarded; an image directly in / gets none. love's guest reads walk beneath that descriptor one name at a time with O_NOFOLLOW, open only names that are regular files, and read the same descriptor they check. Browsers throw for grants."
     }
   ]
 }
