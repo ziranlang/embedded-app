@@ -7,6 +7,9 @@
 #include "zx/json.h"
 #include "zx/lua_ops.h"
 #include "zx/sha256.h"
+#ifdef _WIN32
+#include "platform/windows/host.h"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -646,7 +649,7 @@ static char **grant_names(ZxRuntime *r, ZxValue grants, size_t *count) {
 
 /* The folder the open image file IMAGE lives in, as an open descriptor,
    checked to hold that same file; -1 when it cannot be found. */
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
 static int image_folder(int image) {
   char link[64], real[PATH_LIMIT + 1];
   snprintf(link, sizeof link, "/proc/self/fd/%d", image);
@@ -762,24 +765,33 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
     }
   }
   char *name = zx_to_utf8(r, path);
+#ifdef _WIN32
+  FILE *stream = zx_windows_open_regular(name);
+  int fd = stream ? fileno(stream) : -1;
+#else
   int fd;
   do {
     fd = open(name, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
   } while (fd < 0 && errno == EINTR);
+  FILE *stream = fd >= 0 ? fdopen(fd, "rb") : NULL;
+  if (!stream && fd >= 0) {
+    close(fd);
+  }
+#endif
   free(name);
-  if (fd < 0) {
+  if (!stream) {
     return NULL;
   }
   struct stat info;
   if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 8 ||
-      info.st_size > IMAGE_LIMIT) {
-    close(fd);
+      (uintmax_t)info.st_size > IMAGE_LIMIT) {
+    fclose(stream);
     return NULL;
   }
   size_t size = (size_t)info.st_size, used = 0;
   unsigned char *bytes = malloc(size + 1);
   if (!bytes) {
-    close(fd);
+    fclose(stream);
     zx_error("out of memory");
   }
   for (;;) {
@@ -796,14 +808,18 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
     }
   }
   if (used != size || memcmp(bytes, "ZX02", 4)) {
-    close(fd);
+    fclose(stream);
     free(bytes);
     return NULL;
   }
   if (folder) {
+#ifdef _WIN32
+    *folder = zx_windows_file_directory(stream);
+#else
     *folder = image_folder(fd);
+#endif
   }
-  close(fd);
+  fclose(stream);
   *length = size;
   return bytes;
 }
