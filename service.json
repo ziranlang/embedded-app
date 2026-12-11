@@ -2,5 +2,6 @@
   "prepare": "zx_embedded_app_prepare",
   "native": { "sources": ["embedded.c"] },
   "android": { "sources": ["embedded.c"] },
-  "web": "web.ts"
+  "web": "web.ts",
+  "webExecutor": { "register": "zx_embedded_app_prepare", "sources": ["embedded.c"] }
 }

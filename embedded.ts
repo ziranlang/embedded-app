@@ -22,6 +22,10 @@ export interface ExternalApp extends EmbeddedApp {
   identity: EmbeddedIdentity;
 }
 
+export interface LuaImageBytes {
+  luaBytes: string;
+}
+
 const host = valueService("embedded-app");
 
 export function openEmbedded(
@@ -36,12 +40,15 @@ export function openEmbedded(
 }
 
 export function openEmbeddedBytes(
-  bytes: number[],
+  bytes: number[] | LuaImageBytes,
   broker: EmbeddedBroker,
   taken: string[],
   grants?: string[]
 ): ExternalApp | undefined {
-  const app = grants === undefined ? host({ bytes, broker, taken }) : host({ bytes, broker, taken, grants });
+  const app =
+    grants === undefined
+      ? host({ bytes, broker, taken })
+      : host({ bytes, broker, taken, grants });
   if (app === undefined) {
     return undefined;
   }
@@ -54,7 +61,10 @@ export function openEmbeddedFile(
   taken: string[],
   grants?: string[]
 ): ExternalApp | undefined {
-  const app = grants === undefined ? host({ path, broker, taken }) : host({ path, broker, taken, grants });
+  const app =
+    grants === undefined
+      ? host({ path, broker, taken })
+      : host({ path, broker, taken, grants });
   if (app === undefined) {
     return undefined;
   }

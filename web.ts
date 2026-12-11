@@ -2,7 +2,7 @@ type ImageHandle = { __ziranImage: number; mime: string };
 type Resource = { __ziranResource: number; mime: string };
 import type { EmbeddedArea, EmbeddedBroker } from "./contract.ts";
 
-const imageLimit = 16 * 1024 * 1024;
+const imageLimit = 64 * 1024 * 1024;
 const wireLimit = 1024 * 1024;
 const imageTokens = 8192;
 const identityLimit = 63;
@@ -20,12 +20,22 @@ function externalBytes(source: unknown): Uint8Array | undefined {
     !Array.isArray(source) ||
     source.length < 8 ||
     source.length > imageLimit ||
-    !source.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    source[0] !== 90 ||
+    source[1] !== 88 ||
+    source[2] !== 48 ||
+    source[3] !== 50
   ) {
     return undefined;
   }
-  const bytes = Uint8Array.from(source);
-  return String.fromCharCode(...bytes.subarray(0, 4)) === "ZX02" ? bytes : undefined;
+  const bytes = new Uint8Array(source.length);
+  for (let index = 0; index < source.length; index++) {
+    const byte = source[index];
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) {
+      return undefined;
+    }
+    bytes[index] = byte;
+  }
+  return bytes;
 }
 
 function identifier(id: unknown): boolean {
@@ -105,6 +115,7 @@ export function prepare() {
         parent.resources[index] !== request.image ||
         !data ||
         data.mime !== "application/vnd.ziran.zx" ||
+        data.bytes.length < 8 ||
         data.bytes.length > imageLimit
       ) {
         return undefined;

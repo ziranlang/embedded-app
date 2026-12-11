@@ -9,7 +9,8 @@ fragment with no `window`. Runtime variables and UI callbacks stay with the
 instance that created them. The host passes the content rectangle to `view()`
 and can dispose the instance with `close()`.
 
-`openEmbedded(image, broker)` requires a resource from the host build. The
+`openEmbedded(image, broker)` requires a resource from the host build. All
+image entry points accept up to 64 MiB of compiled ZX and resources. The
 broker receives each guest string service name and its request. Returning
 `undefined` declines the call. Guests have no ambient document storage or
 native providers. The host decides which APIs and which tool data a guest can
@@ -18,7 +19,7 @@ lifecycle messages.
 
 `openEmbeddedBytes(bytes, broker, taken)` opens a compiled image that the
 host read at run time, such as a file the user chose. The bytes are an array of
-integers from `0` to `255`, at most 16 MiB long. The image passes the same
+integers from `0` to `255`. The image passes the same
 decoder checks and native allowlist as a build-time resource, and a malformed
 image returns `undefined`. The guest's initializers and its identify request
 run with every service call declined. The guest must export `hostedCommand`
@@ -30,10 +31,14 @@ reserved IDs and the IDs of guests it has already opened. After that check,
 the broker receives the guest's service calls, as it does for `openEmbedded`.
 The returned app also carries that `identity`.
 
+Lua hosts can pass `{ luaBytes = contents }` to `openEmbeddedBytes` with the
+original binary string from a file or download. The C and C/Wasm hosts read
+those bytes directly and apply the same size, format and identity checks.
+
 `openEmbeddedFile(path, broker, taken)` opens the same kind of external image
 from a local file on Linux and Android, such as a bundle passed on the command
 line. The host reads it in C, so its bytes never enter the host heap. The path
-must name a regular file of at most 16 MiB, and the image then passes every
+must name a regular file, and the image then passes every
 check that `openEmbeddedBytes` applies. In browsers the call throws an error
 because pages have no local file paths.
 
@@ -50,8 +55,10 @@ to digest-pinned images it ships.
 A guest opened from a file keeps a descriptor of the folder that file is in,
 checked to hold the file that was read. Bindings that allow it, such as
 `love-draw`'s image, font and sound loaders, read only beneath that folder. An
-image directly in `/` gets no such folder. Browsers have no grants and throw an
-error.
+image directly in `/` gets no such folder. Browser builds using the C/Wasm
+executor accept registered grants with `openEmbeddedBytes`. Their guests can
+use resources inside their image and calls to the supplied broker. Browser
+builds using the JavaScript executor support the reviewed bindings.
 
 The mounted view gets an instance-specific prefix for control IDs, radio
 names, labels and popover anchors. Guest code uses its original IDs when

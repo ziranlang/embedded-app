@@ -1,6 +1,11 @@
+#ifdef __EMSCRIPTEN__
+#include "platform/web/service.h"
+#else
 #include "services.h"
+#endif
 #include "zx/heap.h"
 #include "zx/json.h"
+#include "zx/lua_ops.h"
 #include "zx/sha256.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -12,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define IMAGE_LIMIT (16u * 1024u * 1024u)
+#define IMAGE_LIMIT (64u * 1024u * 1024u)
 #define WIRE_LIMIT (1024u * 1024u)
 #define IMAGE_TOKENS 8192u
 #define IDENTITY_LIMIT 63u
@@ -641,6 +646,7 @@ static char **grant_names(ZxRuntime *r, ZxValue grants, size_t *count) {
 
 /* The folder the open image file IMAGE lives in, as an open descriptor,
    checked to hold that same file; -1 when it cannot be found. */
+#ifndef __EMSCRIPTEN__
 static int image_folder(int image) {
   char link[64], real[PATH_LIMIT + 1];
   snprintf(link, sizeof link, "/proc/self/fd/%d", image);
@@ -671,6 +677,7 @@ static int image_folder(int image) {
   }
   return folder;
 }
+#endif
 
 static ZxValue identify(Embedded *app, ZxValue taken) {
   ZxRuntime *r = app->parent;
@@ -704,34 +711,46 @@ static ZxValue identify(Embedded *app, ZxValue taken) {
   return zx_object(r, keys, values, 3);
 }
 
-static unsigned char *external_bytes(ZxValue value, size_t *length) {
-  if (value.type != ZX_ARRAY || value.heap->length < 8 ||
-      value.heap->length > IMAGE_LIMIT) {
+static unsigned char *external_bytes(ZxRuntime *r, ZxValue value, size_t *length) {
+  ZxValue raw = value.type == ZX_TABLE ? zx_table_get_text(r, value, "luaBytes")
+                                       : field(r, value, "luaBytes");
+  int lua_bytes = raw.type == ZX_STRING && raw.heap->builtin == ZX_HEAP_BYTES;
+  size_t count = lua_bytes                ? raw.heap->length
+                 : value.type == ZX_ARRAY ? value.heap->length
+                                          : 0;
+  if (count < 8 || count > IMAGE_LIMIT) {
     return NULL;
   }
-  unsigned char *bytes = malloc(value.heap->length);
+  unsigned char *bytes = malloc(count);
   if (!bytes) {
     zx_error("out of memory");
   }
-  for (size_t i = 0; i < value.heap->length; i++) {
-    ZxValue item = value.heap->items[i];
-    if (item.type != ZX_NUMBER || !(item.number >= 0 && item.number <= 255) ||
-        floor(item.number) != item.number) {
-      free(bytes);
-      return NULL;
+  if (lua_bytes) {
+    for (size_t i = 0; i < count; i++) {
+      bytes[i] = (unsigned char)raw.heap->text[i];
     }
-    bytes[i] = (unsigned char)item.number;
+  } else {
+    for (size_t i = 0; i < count; i++) {
+      ZxValue item = value.heap->items[i];
+      if (item.type != ZX_NUMBER || !(item.number >= 0 && item.number <= 255) ||
+          floor(item.number) != item.number) {
+        free(bytes);
+        return NULL;
+      }
+      bytes[i] = (unsigned char)item.number;
+    }
   }
   if (memcmp(bytes, "ZX02", 4)) {
     free(bytes);
     return NULL;
   }
-  *length = value.heap->length;
+  *length = count;
   return bytes;
 }
 
 /* Reads a ZX image file. FOLDER, when given, receives the folder of the file
    that was read (image_folder), or -1. */
+#ifndef __EMSCRIPTEN__
 static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
                                  int *folder) {
   if (path.type != ZX_STRING || !path.heap->length || path.heap->length > PATH_LIMIT) {
@@ -788,6 +807,7 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
   *length = size;
   return bytes;
 }
+#endif
 
 static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   Host *host = state;
@@ -823,14 +843,23 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   char **granted = NULL;
   int folder = -1;
   if (image.type == ZX_VOID) {
+    ZxValue path = field(r, request, "path");
+#ifdef __EMSCRIPTEN__
+    if (path.type != ZX_VOID) {
+      zx_error("openEmbeddedFile is unavailable in browsers");
+    }
+#endif
     if (!taken_list(taken)) {
       return zx_void();
     }
     granted = grant_names(r, grants, &grant_count);
-    ZxValue path = field(r, request, "path");
+#ifdef __EMSCRIPTEN__
+    external = external_bytes(r, field(r, request, "bytes"), &length);
+#else
     external = path.type == ZX_VOID
-                   ? external_bytes(field(r, request, "bytes"), &length)
+                   ? external_bytes(r, field(r, request, "bytes"), &length)
                    : file_bytes(r, path, &length, &folder);
+#endif
     if (!external) {
       free_names(granted, grant_count);
       return zx_void();
@@ -869,6 +898,7 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
                            .random_bytes = random_bytes,
                            .call_service = broker_call,
                            .explicit_services = 1,
+                           .guest_parent = r,
                            .viewport = viewport,
                            .bounds = bounds,
                            .focus = focus,
@@ -942,5 +972,10 @@ void zx_embedded_app_prepare(ZxRuntime *r, void *platform) {
   if (!host) {
     zx_error("out of memory");
   }
+#ifdef __EMSCRIPTEN__
+  (void)r;
+  zx_web_register_value_service("embedded-app", open_app, host, dispose_host);
+#else
   zx_register_value_service(r, "embedded-app", open_app, host, dispose_host);
+#endif
 }
