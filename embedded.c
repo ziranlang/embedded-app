@@ -75,6 +75,12 @@ static int equals(ZxValue value, const char *text) {
 }
 
 static ZxValue text_copy(ZxRuntime *r, ZxValue value) {
+  // Lua strings contain UTF-8 bytes. Decoding allocates in the destination
+  // runtime, but ASCII and ordinary text still need an independent copy.
+  ZxValue text = zx_lua_text(r, value);
+  if (text.heap != value.heap) {
+    return text;
+  }
   return zx_string(r, value.heap->text, value.heap->length);
 }
 
