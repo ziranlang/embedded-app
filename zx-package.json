@@ -1,6 +1,7 @@
 {
   "format": 1,
   "name": "ziran/embedded-app",
+  "license": "BSD-3-Clause",
   "description": "Run separately built tools inside a host app.",
   "entries": {
     "embedded": {
@@ -17,5 +18,6 @@
       "embedded.c",
       "web.ts"
     ]
-  }
+  },
+  "assets": ["LICENSE"]
 }
