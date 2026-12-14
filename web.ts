@@ -202,8 +202,8 @@ export function prepare() {
     }
     if (
       typeof element !== "function" ||
-      element.arity !== 0 ||
-      (handle !== undefined && (typeof handle !== "function" || handle.arity !== 1))
+      element.length !== 0 ||
+      (handle !== undefined && (typeof handle !== "function" || handle.length !== 1))
     ) {
       return undefined;
     }
@@ -241,7 +241,7 @@ export function prepare() {
           }
           return project(value(...args), depth + 1, property);
         };
-        Object.assign(forwarded, { arity: value.arity });
+        Object.defineProperty(forwarded, "length", { value: value.length });
         return forwarded;
       }
       if (
