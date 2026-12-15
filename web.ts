@@ -2,6 +2,7 @@ type ImageHandle = { __ziranImage: number; mime: string };
 type Resource = { __ziranResource: number; mime: string };
 import type { EmbeddedArea, EmbeddedBroker } from "./contract.ts";
 
+const imageHeaderSize = 16;
 const imageLimit = 64 * 1024 * 1024;
 const wireLimit = 1024 * 1024;
 const imageTokens = 8192;
@@ -18,12 +19,8 @@ function validToken(token: number): boolean {
 function externalBytes(source: unknown): Uint8Array | undefined {
   if (
     !Array.isArray(source) ||
-    source.length < 8 ||
-    source.length > imageLimit ||
-    source[0] !== 90 ||
-    source[1] !== 88 ||
-    source[2] !== 48 ||
-    source[3] !== 50
+    source.length < imageHeaderSize ||
+    source.length > imageLimit
   ) {
     return undefined;
   }
@@ -105,7 +102,7 @@ export function prepare() {
     if (request?.grants !== undefined) {
       throw Error("embedded guest grants are unavailable in browsers");
     }
-    let bytes: Uint8Array, scope: string;
+    let bytes: Uint8Array, scope: string | undefined;
     let taken: string[] | undefined;
     if (request?.image !== undefined) {
       const index = request.image.__ziranResource;
@@ -115,7 +112,7 @@ export function prepare() {
         parent.resources[index] !== request.image ||
         !data ||
         data.mime !== "application/vnd.ziran.zx" ||
-        data.bytes.length < 8 ||
+        data.bytes.length < imageHeaderSize ||
         data.bytes.length > imageLimit
       ) {
         return undefined;
@@ -134,11 +131,11 @@ export function prepare() {
         return undefined;
       }
       bytes = external;
-      scope = externalScope(external);
     }
     let granted = taken === undefined;
     let child;
     try {
+      // The shared decoder checks the ZX03 header and graph for both inputs.
       child = parent.createChild(bytes, {
         now: parent.now,
         write: () => {},
@@ -167,6 +164,7 @@ export function prepare() {
     if (!root.exports.some((entry) => program.strings[entry.name] === "hostedView")) {
       return undefined;
     }
+    scope ??= externalScope(bytes);
     const prefix = `ziran-embedded-${++next}-`;
     let resourceMap = assetMaps.get(scope);
     if (!resourceMap) {

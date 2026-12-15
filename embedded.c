@@ -4,6 +4,7 @@
 #include "services.h"
 #endif
 #include "zx/heap.h"
+#include "zx/image.h"
 #include "zx/json.h"
 #include "zx/lua_ops.h"
 #include "zx/sha256.h"
@@ -727,7 +728,7 @@ static unsigned char *external_bytes(ZxRuntime *r, ZxValue value, size_t *length
   size_t count = lua_bytes                ? raw.heap->length
                  : value.type == ZX_ARRAY ? value.heap->length
                                           : 0;
-  if (count < 8 || count > IMAGE_LIMIT) {
+  if (count < ZX_IMAGE_HEADER_SIZE || count > IMAGE_LIMIT) {
     return NULL;
   }
   unsigned char *bytes = malloc(count);
@@ -749,7 +750,7 @@ static unsigned char *external_bytes(ZxRuntime *r, ZxValue value, size_t *length
       bytes[i] = (unsigned char)item.number;
     }
   }
-  if (memcmp(bytes, "ZX02", 4)) {
+  if (!zx_image_is_current(bytes, count)) {
     free(bytes);
     return NULL;
   }
@@ -789,8 +790,8 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
     return NULL;
   }
   struct stat info;
-  if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 8 ||
-      (uintmax_t)info.st_size > IMAGE_LIMIT) {
+  if (fstat(fd, &info) || !S_ISREG(info.st_mode) ||
+      info.st_size < ZX_IMAGE_HEADER_SIZE || (uintmax_t)info.st_size > IMAGE_LIMIT) {
     fclose(stream);
     return NULL;
   }
@@ -813,7 +814,7 @@ static unsigned char *file_bytes(ZxRuntime *r, ZxValue path, size_t *length,
       break;
     }
   }
-  if (used != size || memcmp(bytes, "ZX02", 4)) {
+  if (used != size || !zx_image_is_current(bytes, size)) {
     fclose(stream);
     free(bytes);
     return NULL;
@@ -853,8 +854,8 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     }
     ZxResource *data = &r->program.resources[(uint32_t)index.number];
     if (data->value.heap != image.heap ||
-        strcmp(data->mime, "application/vnd.ziran.zx") || data->length < 8 ||
-        data->length > IMAGE_LIMIT || memcmp(data->bytes, "ZX02", 4)) {
+        strcmp(data->mime, "application/vnd.ziran.zx") || data->length > IMAGE_LIMIT ||
+        !zx_image_is_current(data->bytes, data->length)) {
       return zx_void();
     }
     image_index = (uint32_t)index.number;
