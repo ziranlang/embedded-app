@@ -70,3 +70,18 @@ export function openEmbeddedFile(
   }
   return app as ExternalApp;
 }
+
+// The host obtains id and sha256 from authenticated publisher metadata.
+export function openPinnedEmbeddedFile(
+  path: string,
+  id: string,
+  sha256: string,
+  broker: EmbeddedBroker,
+  taken: string[]
+): ExternalApp | undefined {
+  const app = host({ pinnedFile: { path, id, sha256 }, broker, taken });
+  if (app === undefined) {
+    return undefined;
+  }
+  return app as ExternalApp;
+}

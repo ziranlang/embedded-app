@@ -43,8 +43,20 @@ must name a regular file, and the image then passes every
 check that `openEmbeddedBytes` applies. In browsers the call throws an error
 because pages have no local file paths.
 
-Both calls take an optional fourth argument, `grants`: names of binding sets
-the host registered with `zx_register_guest_grant`, at most 8 and each once.
+For downloaded images on Linux and Android, use
+`openPinnedEmbeddedFile(path, id, sha256, broker, taken)`. Obtain the expected
+app ID and lowercase SHA-256 from publisher metadata authenticated by the host.
+An image cannot supply its own trusted digest. The loader hashes the exact
+bytes it passes to the portable decoder before running any guest code. It
+checks the returned ID against `id` and the host's reserved and active IDs in
+`taken` before opening the broker. A failed check returns `undefined`.
+This entry accepts no additional native grants. Browsers reject file paths.
+The caller remains responsible for publisher verification, private staging,
+revocation and limiting the broker to authorized operations.
+
+`openEmbeddedBytes` and `openEmbeddedFile` take an optional fourth argument,
+`grants`. It lists up to eight distinct binding sets that the host registered
+with `zx_register_guest_grant`.
 Each admits its bindings for that guest only, on top of the reviewed list every
 guest gets. A grant may link a name to a guest variant of the host's binding.
 For example, love's `love-draw` gives a Lua guest the drawing subset of `love`.

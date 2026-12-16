@@ -96,7 +96,7 @@ export function prepare() {
     if (typeof broker !== "function") {
       return undefined;
     }
-    if (request?.path !== undefined) {
+    if (request?.path !== undefined || request?.pinnedFile !== undefined) {
       throw Error("openEmbeddedFile is unavailable in browsers");
     }
     if (request?.grants !== undefined) {

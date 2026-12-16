@@ -689,7 +689,7 @@ static int image_folder(int image) {
 }
 #endif
 
-static ZxValue identify(Embedded *app, ZxValue taken) {
+static ZxValue identify(Embedded *app, ZxValue taken, ZxValue expected_id) {
   ZxRuntime *r = app->parent;
   ZxValue request = zx_utf8(&app->child, "{\"mode\":1}"), reply;
   if (app->command.type == ZX_VOID ||
@@ -706,9 +706,9 @@ static ZxValue identify(Embedded *app, ZxValue taken) {
   }
   ZxValue id = field(r, identity, "id"), name = field(r, identity, "name");
   ZxValue icon = field(r, identity, "icon");
-  if (!identifier(id) || name.type != ZX_STRING || !name.heap->length ||
-      name.heap->length > NAME_LIMIT || icon.type != ZX_STRING ||
-      icon.heap->length > ICON_LIMIT) {
+  if (!identifier(id) || (expected_id.type != ZX_VOID && !same_text(id, expected_id)) ||
+      name.type != ZX_STRING || !name.heap->length || name.heap->length > NAME_LIMIT ||
+      icon.type != ZX_STRING || icon.heap->length > ICON_LIMIT) {
     return zx_void();
   }
   for (size_t i = 0; i < taken.heap->length; i++) {
@@ -839,6 +839,20 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   if (broker.type != ZX_FUNCTION) {
     return zx_void();
   }
+  /* A separate request field prevents an older provider opening a pinned
+     file as an ordinary external image and ignoring its expected identity. */
+  ZxValue pinned = field(r, request, "pinnedFile");
+  ZxValue expected_id = zx_void(), expected_hash = zx_void();
+  if (pinned.type != ZX_VOID) {
+    expected_id = field(r, pinned, "id");
+    expected_hash = field(r, pinned, "sha256");
+    if (image.type != ZX_VOID || grants.type != ZX_VOID ||
+        field(r, request, "path").type != ZX_VOID ||
+        field(r, request, "bytes").type != ZX_VOID || !identifier(expected_id) ||
+        expected_hash.type != ZX_STRING || expected_hash.heap->length != 64) {
+      return zx_void();
+    }
+  }
   if (image.type != ZX_VOID && grants.type != ZX_VOID) {
     zx_error("embedded guest grants apply only to external images");
   }
@@ -866,7 +880,10 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
   char **granted = NULL;
   int folder = -1;
   if (image.type == ZX_VOID) {
-    ZxValue path = field(r, request, "path");
+    ZxValue path = field(r, pinned.type == ZX_VOID ? request : pinned, "path");
+    if (pinned.type != ZX_VOID && path.type != ZX_STRING) {
+      return zx_void();
+    }
 #ifdef __EMSCRIPTEN__
     if (path.type != ZX_VOID) {
       zx_error("openEmbeddedFile is unavailable in browsers");
@@ -889,6 +906,14 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     }
     bytes = external;
     zx_sha256_hex((const char *)external, length, digest);
+    /* Load precisely the bytes hashed here. Do not reopen the path. */
+    if (pinned.type != ZX_VOID && !equals(expected_hash, digest)) {
+      free(external);
+      if (folder >= 0) {
+        close(folder);
+      }
+      return zx_void();
+    }
   }
   Embedded *app = calloc(1, sizeof *app);
   if (!app) {
@@ -957,7 +982,8 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     app->command = root_export(&app->child, "hostedCommand");
     if (arity(&app->child, app->view) == 0 &&
         (app->command.type == ZX_VOID || arity(&app->child, app->command) == 1)) {
-      identity = external ? identify(app, taken) : zx_boolean(1);
+      identity =
+          image.type == ZX_VOID ? identify(app, taken, expected_id) : zx_boolean(1);
     }
   }
   if (identity.type == ZX_VOID) {
@@ -973,7 +999,7 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
                       zx_native_closure(r, command, &app->owner, 1),
                       zx_native_closure(r, grant_image, &app->owner, 1),
                       zx_native_closure(r, close_app, &app->owner, 1), identity};
-  result = zx_object(r, keys, values, external ? 5 : 4);
+  result = zx_object(r, keys, values, image.type == ZX_VOID ? 5 : 4);
   r->roots = roots.parent;
   return result;
 }
