@@ -4,6 +4,9 @@
 #include "services.h"
 #endif
 #include "zx/heap.h"
+#ifdef ZIRAN_GUEST_PROFILE
+#include "zx/guest.h"
+#endif
 #include "zx/image.h"
 #include "zx/json.h"
 #include "zx/lua_ops.h"
@@ -50,6 +53,9 @@ typedef struct {
 typedef struct {
   ZxRuntime *parent;
   ZxRuntime child;
+#ifdef ZIRAN_GUEST_PROFILE
+  ZxGuest *guest;
+#endif
   Bundle *bundle;
   ZxValue owner, broker, images, view, command;
   char prefix[48], scope[48];
@@ -188,10 +194,28 @@ static void focus(ZxRuntime *r, const char *id, int caret, int has_caret) {
   free(key);
 }
 
+#ifdef ZIRAN_GUEST_PROFILE
+ZxGuest *zx_guest_state(ZxRuntime *r) {
+  return r->call_service == broker_call ? ((Embedded *)r->host)->guest : NULL;
+}
+#endif
+
+static void dispose_child(Embedded *app) {
+#ifdef ZIRAN_GUEST_PROFILE
+  zx_guest_cancel(app->guest, &app->child);
+#endif
+  zx_dispose(&app->child);
+#ifdef ZIRAN_GUEST_PROFILE
+  /* Disposal drops suspended tasks and their saved return addresses. */
+  zx_guest_release(app->guest);
+  app->guest = NULL;
+#endif
+}
+
 static void dispose(void *opaque) {
   Embedded *app = opaque;
   if (!app->closed) {
-    zx_dispose(&app->child);
+    dispose_child(app);
   }
   if (app->folder >= 0) {
     close(app->folder);
@@ -204,7 +228,7 @@ static const ZxClass embedded_class = {.name = "EmbeddedApp", .finalize = dispos
 static void discard(Embedded *app) {
   app->closed = 1;
   app->broker = zx_void();
-  zx_dispose(&app->child);
+  dispose_child(app);
   if (app->folder >= 0) {
     close(app->folder);
     app->folder = -1;
@@ -214,6 +238,9 @@ static void discard(Embedded *app) {
 
 static int call_child(Embedded *app, ZxValue function, const ZxValue *args,
                       size_t count, ZxValue *result) {
+#ifdef ZIRAN_GUEST_PROFILE
+  zx_guest_boundary(app->guest, &app->child, 0);
+#endif
   app->busy = 1;
   int ok = zx_protected_call(&app->child, function, args, count, result);
   app->busy = 0;
@@ -314,6 +341,14 @@ static ZxValue callback(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t 
   if (!call_child(app, fn, &event, forwarded, &result)) {
     return zx_void();
   }
+#ifdef ZIRAN_GUEST_PROFILE
+  /* Rendering also invokes projected closures. Only actual input opens the gate. */
+  if (equals(captures[3], "onClick") || equals(captures[3], "onInput") ||
+      equals(captures[3], "onChange") || equals(captures[3], "onKeyDown") ||
+      equals(captures[3], "onPointerDown")) {
+    zx_guest_boundary(app->guest, &app->child, 1);
+  }
+#endif
   keep_result(app, result);
   ZxValue projected = project(app, result, captures[3], 0);
   return app->closed ? zx_void() : projected;
@@ -513,6 +548,9 @@ static ZxValue close_app(ZxRuntime *r, ZxValue self, const ZxValue *args,
   Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
   if (!app->closed) {
     app->closed = 1;
+#ifdef ZIRAN_GUEST_PROFILE
+    zx_guest_cancel(app->guest, &app->child);
+#endif
     if (!app->busy) {
       discard(app);
     }
@@ -991,6 +1029,16 @@ static ZxValue open_app(ZxRuntime *r, void *state, ZxValue request) {
     r->roots = roots.parent;
     return result;
   }
+#ifdef ZIRAN_GUEST_PROFILE
+  if (pinned.type != ZX_VOID) {
+    app->guest = zx_guest_open(&app->child, digest);
+    if (!app->guest) {
+      discard(app);
+      r->roots = roots.parent;
+      return result;
+    }
+  }
+#endif
   ZxValue init = zx_native_closure(&app->child, initialize, NULL, 0);
   ZxValue initialized, identity = zx_void();
   if (call_child(app, init, NULL, 0, &initialized)) {

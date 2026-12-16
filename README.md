@@ -1,6 +1,6 @@
 # Embedded apps
 
-Compile each tool to a ZX03 image and import that image into its host as a
+Compile each tool to a ZX04 image and import that image into its host as a
 `*.zx.bin` resource. The suffix lets native builds include the renderers
 needed by the embedded images. The guest root module exports
 `hostedView(): Element` and can export
@@ -17,7 +17,7 @@ broker cannot reenter the same busy guest through its view, command or UI
 callbacks. Other guest instances remain independent.
 
 `openEmbedded(image, broker)` requires a resource from the host build. All
-image entry points verify the ZX03 header and graph before initialization.
+image entry points verify the ZX04 header and graph before initialization.
 The 64 MiB image limit includes resources. The
 broker receives each guest string service name and its request. Returning
 `undefined` declines the call. Guests have no ambient document storage or
@@ -60,6 +60,16 @@ checks the returned ID against `id` and the host's reserved and active IDs in
 This entry accepts no additional native grants. Browsers reject file paths.
 The caller remains responsible for publisher verification, private staging,
 revocation and limiting the broker to authorized operations.
+
+Pinned guests start in the portable executor. Development hosts built with
+`ZIRAN_GUEST_PROFILE` count guest entries separately from host calls. When
+`ZIRAN_GUEST_LLVM` is also enabled, a successful projected input callback
+allows the SDK to compile hot guest functions in the background. Initialization,
+identity checks, commands and drawing alone never open this gate. Only future
+calls can use code published between protected calls. Closing an instance
+cancels its pending work, removes its entries and keeps code alive until the
+child's active and suspended frames have been discarded. Reopening creates a
+fresh instance. The host still owns image replacement and saved data.
 
 `openEmbeddedBytes` and `openEmbeddedFile` take an optional fourth argument,
 `grants`. It lists up to eight distinct binding sets that the host registered
