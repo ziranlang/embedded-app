@@ -9,6 +9,13 @@ fragment with no `window`. Runtime variables and UI callbacks stay with the
 instance that created them. The host passes the content rectangle to `view()`
 and can dispose the instance with `close()`.
 
+A broker can call `close()` while handling a request. That immediately stops
+further broker calls and image grants. The active call may unwind, but its
+reply, view or callback result is discarded. Native hosts release the child
+runtime after its protected call returns. Repeated closes are harmless. A
+broker cannot reenter the same busy guest through its view, command or UI
+callbacks. Other guest instances remain independent.
+
 `openEmbedded(image, broker)` requires a resource from the host build. All
 image entry points verify the ZX03 header and graph before initialization.
 The 64 MiB image limit includes resources. The

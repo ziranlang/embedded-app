@@ -91,14 +91,14 @@ static int message(ZxValue value) {
 
 static ZxValue broker_call(ZxRuntime *r, ZxValue name, ZxValue request) {
   Embedded *app = r->host;
-  if (app->broker.type != ZX_FUNCTION || !message(request)) {
+  if (app->closed || app->broker.type != ZX_FUNCTION || !message(request)) {
     return zx_void();
   }
   ZxValue args[] = {text_copy(app->parent, name), text_copy(app->parent, request)};
   ZxValue reply;
   int ok = zx_protected_call(app->parent, app->broker, args, 2, &reply);
   zx_raise_runtime(r);
-  return ok && message(reply) ? text_copy(r, reply) : zx_void();
+  return !app->closed && ok && message(reply) ? text_copy(r, reply) : zx_void();
 }
 
 static void quiet(void *host, const char *text, size_t length) {
@@ -164,7 +164,7 @@ static char *target(ZxRuntime *r, Embedded *app, const char *id) {
 static ZxValue bounds(ZxRuntime *r, const char *id) {
   Embedded *app = r->host;
   ZxRuntime *parent = app->parent;
-  if (!parent->bounds) {
+  if (app->closed || !parent->bounds) {
     return zx_void();
   }
   char *key = target(r, app, id);
@@ -180,7 +180,7 @@ static ZxValue bounds(ZxRuntime *r, const char *id) {
 
 static void focus(ZxRuntime *r, const char *id, int caret, int has_caret) {
   Embedded *app = r->host;
-  if (!app->parent->focus) {
+  if (app->closed || !app->parent->focus) {
     return;
   }
   char *key = target(r, app, id);
@@ -201,11 +201,28 @@ static void dispose(void *opaque) {
 
 static const ZxClass embedded_class = {.name = "EmbeddedApp", .finalize = dispose};
 
+static void discard(Embedded *app) {
+  app->closed = 1;
+  app->broker = zx_void();
+  zx_dispose(&app->child);
+  if (app->folder >= 0) {
+    close(app->folder);
+    app->folder = -1;
+  }
+  app->owner.heap->items[0] = zx_void();
+}
+
 static int call_child(Embedded *app, ZxValue function, const ZxValue *args,
                       size_t count, ZxValue *result) {
   app->busy = 1;
   int ok = zx_protected_call(&app->child, function, args, count, result);
   app->busy = 0;
+  /* A broker may close its caller. Only the protected call can release the
+     child stack, even when the guest throws after the broker returns. */
+  if (app->closed) {
+    discard(app);
+    ok = 0;
+  }
   zx_raise_runtime(app->parent);
   return ok;
 }
@@ -298,7 +315,8 @@ static ZxValue callback(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t 
     return zx_void();
   }
   keep_result(app, result);
-  return project(app, result, captures[3], 0);
+  ZxValue projected = project(app, result, captures[3], 0);
+  return app->closed ? zx_void() : projected;
 }
 
 static int uint32_index(ZxValue value, uint32_t limit) {
@@ -380,11 +398,13 @@ static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned 
     }
     return out;
   }
+  /* An image property can call back into the guest and close it. Check for
+     that before touching another item or even the old container length. */
   if (value.type == ZX_ARRAY) {
     ZxValue out = zx_array(r, NULL, 0);
     ZxRoots root = {.parent = r->roots, .values = &out, .count = 1};
     r->roots = &root;
-    for (size_t i = 0; i < value.heap->length; i++) {
+    for (size_t i = 0; !app->closed && i < value.heap->length; i++) {
       zx_set(r, out, zx_number(i),
              project(app, value.heap->items[i], zx_void(), depth + 1));
     }
@@ -408,12 +428,12 @@ static ZxValue project(Embedded *app, ZxValue value, ZxValue property, unsigned 
     ZxValue held[] = {zx_object(r, NULL, NULL, 0), zx_void()};
     ZxRoots root = {.parent = r->roots, .values = held, .count = 2};
     r->roots = &root;
-    for (size_t i = 0; i < value.heap->length; i++) {
+    for (size_t i = 0; !app->closed && i < value.heap->length; i++) {
       held[1] = text_copy(r, value.heap->keys[i]);
       zx_set(r, held[0], held[1],
              project(app, value.heap->items[i], held[1], depth + 1));
     }
-    int image = equals(field(r, held[0], "tag"), "img");
+    int image = !app->closed && equals(field(r, held[0], "tag"), "img");
     int shown = !image || resolve_image(r, held[0]);
     r->roots = root.parent;
     return shown ? held[0] : zx_void();
@@ -438,6 +458,9 @@ static ZxValue view(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t coun
   }
   keep_result(app, result);
   ZxValue projected = project(app, result, zx_void(), 0);
+  if (app->closed) {
+    return zx_void();
+  }
   ZxValue scope_key = zx_utf8(r, "data-ziran-scope"), scope = zx_utf8(r, app->scope);
   ZxValue keys[] = {zx_utf8(r, "tag"), zx_utf8(r, "props"), zx_utf8(r, "children")};
   ZxValue values[] = {zx_utf8(r, "div"), zx_object(r, &scope_key, &scope, 1),
@@ -482,24 +505,17 @@ static ZxValue grant_image(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return zx_boolean(1);
 }
 
-static void discard(Embedded *app) {
-  zx_dispose(&app->child);
-  if (app->folder >= 0) {
-    close(app->folder);
-    app->folder = -1;
-  }
-  app->closed = 1;
-  app->owner.heap->items[0] = zx_void();
-}
-
 static ZxValue close_app(ZxRuntime *r, ZxValue self, const ZxValue *args,
                          size_t count) {
   (void)r;
   (void)args;
   (void)count;
   Embedded *app = zx_userdata_data(self.heap->items[0], &embedded_class);
-  if (!app->closed && !app->busy) {
-    discard(app);
+  if (!app->closed) {
+    app->closed = 1;
+    if (!app->busy) {
+      discard(app);
+    }
   }
   return zx_void();
 }

@@ -150,7 +150,7 @@ export function prepare() {
             return undefined;
           }
           const reply = broker(name, message);
-          return typeof reply === "string" && reply.length <= wireLimit
+          return granted && typeof reply === "string" && reply.length <= wireLimit
             ? reply
             : undefined;
         }
@@ -173,11 +173,32 @@ export function prepare() {
     }
     const images = new Map<number, ImageHandle | Resource>();
     let closed = false,
+      busy = false,
       generation = 0;
+
+    // Block broker reentry until the active guest call returns. Projection
+    // may then evaluate additional guest callbacks for image properties.
+    function invoke(fn, args) {
+      busy = true;
+      try {
+        const result = fn(...args);
+        return closed ? undefined : result;
+      } finally {
+        busy = false;
+      }
+    }
+
     let area: EmbeddedArea = { x: 0, y: 0, width: 0, height: 0 };
     child.viewport = () => ({ width: area.width, height: area.height });
-    child.focus = (id, caret) => parent.focus?.(prefix + id, caret);
+    child.focus = (id, caret) => {
+      if (!closed) {
+        parent.focus?.(prefix + id, caret);
+      }
+    };
     child.bounds = (id) => {
+      if (closed) {
+        return undefined;
+      }
       const box = parent.bounds?.(prefix + id);
       return box && { ...box, x: box.x - area.x, y: box.y - area.y };
     };
@@ -218,13 +239,16 @@ export function prepare() {
     }
 
     function project(value, depth = 0, property = "") {
+      if (closed) {
+        return undefined;
+      }
       if (depth > 128) {
         throw Error("embedded view is too deep");
       }
       if (typeof value === "function") {
         const stamp = generation;
         const forwarded = (...args) => {
-          if (closed || generation !== stamp) {
+          if (closed || busy || generation !== stamp) {
             return undefined;
           }
           if (args.length && args[0] && typeof args[0] === "object") {
@@ -237,7 +261,8 @@ export function prepare() {
             }
             args[0] = event;
           }
-          return project(value(...args), depth + 1, property);
+          const result = project(invoke(value, args), depth + 1, property);
+          return closed ? undefined : result;
         };
         Object.defineProperty(forwarded, "length", { value: value.length });
         return forwarded;
@@ -303,22 +328,26 @@ export function prepare() {
     return {
       ...(identity && { identity }),
       view(bounds: EmbeddedArea) {
-        if (closed) {
+        if (closed || busy) {
           return undefined;
         }
         area = bounds;
         generation++;
+        const content = project(invoke(element, []));
+        if (closed) {
+          return undefined;
+        }
         return {
           tag: "div",
           props: { "data-ziran-scope": scope },
-          children: [project(element())]
+          children: [content]
         };
       },
       command(message: string) {
-        if (closed || !handle || message.length > wireLimit) {
+        if (closed || busy || !handle || message.length > wireLimit) {
           return undefined;
         }
-        const reply = handle(message);
+        const reply = invoke(handle, [message]);
         return typeof reply === "string" && reply.length <= wireLimit
           ? reply
           : undefined;
@@ -356,6 +385,7 @@ export function prepare() {
       },
       close() {
         closed = true;
+        granted = false;
         images.clear();
       }
     };
