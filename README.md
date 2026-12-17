@@ -1,6 +1,6 @@
 # Embedded apps
 
-Compile each tool to a ZX04 image and import that image into its host as a
+Compile each tool to a ZX01 image and import that image into its host as a
 `*.zx.bin` resource. The suffix lets native builds include the renderers
 needed by the embedded images. The guest root module exports
 `hostedView(): Element` and can export
@@ -17,7 +17,7 @@ broker cannot reenter the same busy guest through its view, command or UI
 callbacks. Other guest instances remain independent.
 
 `openEmbedded(image, broker)` requires a resource from the host build. All
-image entry points verify the ZX04 header and graph before initialization.
+image entry points verify the ZX01 header and graph before initialization.
 The 64 MiB image limit includes resources. The
 broker receives each guest string service name and its request. Returning
 `undefined` declines the call. Guests have no ambient document storage or
