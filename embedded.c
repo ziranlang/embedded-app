@@ -8,7 +8,7 @@
 #include "zx/guest.h"
 #endif
 #include "zx/image.h"
-#include "zx/json.h"
+#include "../json/host.h"
 #include "zx/sha256.h"
 #ifdef _WIN32
 #include "platform/windows/host.h"
@@ -744,12 +744,12 @@ static ZxValue identify(Embedded *app, ZxValue taken, ZxValue expected_id) {
       !call_child(app, app->command, &request, 1, &reply) || !message(reply)) {
     return zx_void();
   }
-  ZxValue parsed = zx_json_parse(r, text_copy(r, reply), 1);
-  ZxValue response = field(r, parsed, "value");
+  ZiranJsonHostResult parsed = ziran_json_host_read(r, text_copy(r, reply));
+  ZxValue response = parsed.value;
   ZxValue code = field(r, response, "code");
   ZxValue identity = field(r, response, "identity");
-  if (!zx_truth(field(r, parsed, "ok")) || code.type != ZX_NUMBER ||
-      code.number != APP_PROTOCOL || identity.type != ZX_OBJECT) {
+  if (parsed.error || code.type != ZX_NUMBER || code.number != APP_PROTOCOL ||
+      identity.type != ZX_OBJECT) {
     return zx_void();
   }
   ZxValue id = field(r, identity, "id"), name = field(r, identity, "name");
