@@ -9,7 +9,6 @@
 #endif
 #include "zx/image.h"
 #include "zx/json.h"
-#include "zx/lua_ops.h"
 #include "zx/sha256.h"
 #ifdef _WIN32
 #include "platform/windows/host.h"
@@ -82,12 +81,7 @@ static int equals(ZxValue value, const char *text) {
 }
 
 static ZxValue text_copy(ZxRuntime *r, ZxValue value) {
-  // Lua strings contain UTF-8 bytes. Decoding allocates in the destination
-  // runtime, but ASCII and ordinary text still need an independent copy.
-  ZxValue text = zx_lua_text(r, value);
-  if (text.heap != value.heap) {
-    return text;
-  }
+  // The destination runtime owns an independent copy of the UTF-16 units.
   return zx_string(r, value.heap->text, value.heap->length);
 }
 
@@ -776,8 +770,7 @@ static ZxValue identify(Embedded *app, ZxValue taken, ZxValue expected_id) {
 }
 
 static unsigned char *external_bytes(ZxRuntime *r, ZxValue value, size_t *length) {
-  ZxValue raw = value.type == ZX_TABLE ? zx_table_get_text(r, value, "luaBytes")
-                                       : field(r, value, "luaBytes");
+  ZxValue raw = field(r, value, "luaBytes");
   int lua_bytes = raw.type == ZX_STRING && raw.heap->builtin == ZX_HEAP_BYTES;
   size_t count = lua_bytes                ? raw.heap->length
                  : value.type == ZX_ARRAY ? value.heap->length
