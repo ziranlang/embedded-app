@@ -331,8 +331,9 @@ static ZxValue callback(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t 
   ZxValue fn = app->child.retained.heap->items[(size_t)captures[2].number];
   ZxValue event = count ? copy_event(app, args[0], 0) : zx_void();
   ZxValue result;
-  size_t forwarded = arity(&app->child, fn) == 0 ? 0 : count != 0;
-  if (!call_child(app, fn, &event, forwarded, &result)) {
+  /* A handler without a fixed argument count, such as a bound C function, reads
+     the event too. Any other handler ignores what it does not take. */
+  if (!call_child(app, fn, &event, count != 0, &result)) {
     return zx_void();
   }
 #ifdef ZIRAN_GUEST_PROFILE
